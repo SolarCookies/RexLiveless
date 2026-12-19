@@ -21,6 +21,11 @@ struct XnAddr {
   void Write(uint8_t* guest) const;
   bool SameMachine(const XnAddr& o) const;  // same instance, by enet + port
   uint64_t Xuid() const;                    // RexLiveless account carried in online[], or 0
+  // The instance's other adapters' IPv4 addresses (network order, 0 for none), carried in online[12..19]: a peer on a
+  // VPN's virtual LAN or a second network reaches it there when ina (the adapter that routes to the internet) is not on
+  // a network they share.
+  static constexpr int kAlternates = 2;
+  uint32_t Alternate(int index) const;
 };
 
 XnAddr LocalXnAddr();

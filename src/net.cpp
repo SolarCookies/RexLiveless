@@ -118,10 +118,12 @@ uint32_t LanAddress() {
 
 struct Interfaces {
   std::vector<uint32_t> addresses;   // network order
+  std::vector<uint32_t> masks;       // each address's subnet mask, network order
   std::vector<uint32_t> broadcasts;  // directed broadcast per subnet
 };
 
-const Interfaces& LocalInterfaces() {
+// This PC's adapters, refreshed at most every ten seconds: a copy, since another thread may refresh them.
+Interfaces LocalInterfaces() {
   static std::mutex mutex;
   static Interfaces cached;
   static auto at = std::chrono::steady_clock::time_point{};
@@ -131,6 +133,7 @@ const Interfaces& LocalInterfaces() {
   cached = {};
   auto add = [](uint32_t ip, uint32_t prefix) {
     cached.addresses.push_back(ip);
+    cached.masks.push_back(prefix > 0 && prefix <= 32 ? htonl(prefix == 32 ? 0xFFFFFFFFu : ~(0xFFFFFFFFu >> prefix)) : 0);
     if (prefix > 0 && prefix < 31) cached.broadcasts.push_back(htonl(ntohl(ip) | ~(0xFFFFFFFFu << (32 - prefix))));
   };
 #if defined(_WIN32)
@@ -171,9 +174,21 @@ const Interfaces& LocalInterfaces() {
   return cached;
 }
 
+// Whether an address is on a network one of this PC's adapters is on (a router's LAN, a VPN's virtual LAN), so it is
+// reached directly.
+bool OnLocalSubnet(uint32_t ip) {
+  if (!ip) return false;
+  const Interfaces local = LocalInterfaces();
+  for (size_t i = 0; i < local.addresses.size(); ++i) {
+    const uint32_t mask = local.masks[i];
+    if (mask && (ip & mask) == (local.addresses[i] & mask)) return true;
+  }
+  return false;
+}
+
 bool IsLocalAddress(uint32_t ip) {
   if ((ntohl(ip) >> 24) == 127 || ip == LanAddress()) return true;
-  const auto& local = LocalInterfaces().addresses;
+  const std::vector<uint32_t> local = LocalInterfaces().addresses;
   return std::find(local.begin(), local.end(), ip) != local.end();
 }
 
@@ -629,6 +644,17 @@ int SendDatagram(Sock& s, const uint8_t* data, uint32_t size, const TitleAddr& t
   if (is_peer) {
     const uint16_t offset = peer.addr.port_online >= kBasePort ? uint16_t(peer.addr.port_online - kBasePort) : 0;
     uint32_t ip = peer.observed_ip ? peer.observed_ip : (peer.addr.ina ? peer.addr.ina : peer.addr.ina_online);
+    // Not heard from yet, and its main adapter on no network we share: one of its other adapters that is (a VPN's
+    // virtual LAN, a second network).
+    if (!peer.observed_ip && !IsLocalAddress(ip) && !OnLocalSubnet(ip)) {
+      for (int i = 0; i < XnAddr::kAlternates; ++i) {
+        const uint32_t other = peer.addr.Alternate(i);
+        if (OnLocalSubnet(other)) {
+          ip = other;
+          break;
+        }
+      }
+    }
     if (IsLocalAddress(ip) || IsLocalAddress(peer.addr.ina)) ip = htonl(INADDR_LOOPBACK);
     // Same public address means same NAT: use the LAN address instead.
     const auto live = live::Snapshot();
@@ -893,6 +919,13 @@ bool XnAddr::SameMachine(const XnAddr& o) const {
   return port_online == o.port_online && std::memcmp(enet, o.enet, 6) == 0;
 }
 
+uint32_t XnAddr::Alternate(int index) const {
+  if (index < 0 || index >= kAlternates) return 0;
+  uint32_t ip = 0;
+  std::memcpy(&ip, online + 12 + index * 4, 4);
+  return ip;
+}
+
 uint64_t XnAddr::Xuid() const {
   if (std::memcmp(online, "RXLV", 4) != 0) return 0;
   uint64_t x = 0;
@@ -924,7 +957,10 @@ uint16_t PortOffset() {
 
 XnAddr LocalXnAddr() {
   XnAddr a;
-  const uint32_t lan = LanAddress();
+  const Interfaces interfaces = LocalInterfaces();
+  // The adapter that routes to the internet; without one (a LAN or a VPN with no internet) the first adapter there is.
+  uint32_t lan = LanAddress();
+  if (!lan && !interfaces.addresses.empty()) lan = interfaces.addresses.front();
   a.ina = lan ? lan : htonl(INADDR_LOOPBACK);
   const auto live = live::Snapshot();
   if (!live.public_ip.empty()) inet_pton(AF_INET, live.public_ip.c_str(), &a.ina_online);
@@ -938,6 +974,13 @@ XnAddr LocalXnAddr() {
     std::memcpy(a.online, "RXLV", 4);
     for (int i = 0; i < 8; ++i) a.online[4 + i] = uint8_t(live.me.xuid >> (56 - 8 * i));
   }
+  // The other adapters (a VPN's virtual LAN, a second network), lowest first so the address is the same every time.
+  std::vector<uint32_t> others;
+  for (uint32_t ip : interfaces.addresses) {
+    if (ip != a.ina && (ntohl(ip) >> 24) != 127) others.push_back(ip);
+  }
+  std::sort(others.begin(), others.end());
+  for (int i = 0; i < XnAddr::kAlternates && i < int(others.size()); ++i) std::memcpy(a.online + 12 + i * 4, &others[size_t(i)], 4);
   return a;
 }
 
