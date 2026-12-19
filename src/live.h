@@ -2,6 +2,7 @@
 // State shared between the Guide (UI thread) and the XAM function overrides,
 // which run on the game's threads.
 
+#include <cstdint>
 #include <functional>
 
 #include "backend.h"
@@ -18,6 +19,11 @@ LiveSnapshot Snapshot(int user = 0);
 // Player 1 signed in and talking to the server: what titles see as "signed
 // in to LIVE".
 bool Online();
+
+// The title being played, as the server keys it: the running title's id
+// (rexglue), or the one the native host started Live with (native.h
+// LiveOptions::title_id). Any thread.
+uint32_t TitleId();
 
 // Runs work on the UI thread with player 1's backend, next frame.
 void Post(std::function<void(Backend&)> work);
@@ -43,7 +49,7 @@ std::string LeaderboardBlocked();
 // scores and replays. Any thread.
 const std::string& Build();
 
-// Guide side.
+// Guide side (rexglue).
 void Attach(int user, Backend* backend);
 void Pump();
 

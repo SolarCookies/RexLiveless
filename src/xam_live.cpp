@@ -61,6 +61,10 @@ bool Online() {
   return s.signed_in && s.connected;
 }
 
+uint32_t TitleId() {
+  return guest::RunningTitleId();
+}
+
 void Post(std::function<void(Backend&)> work) {
   std::lock_guard lock(g_mutex);
   g_work.push_back(std::move(work));

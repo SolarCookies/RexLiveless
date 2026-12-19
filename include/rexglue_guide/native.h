@@ -12,14 +12,18 @@
 //   rexglue_guide::native::StartLive({.data_dir = ..., .gamertag = ..., .title_id = ...});  // signed in to Live
 //   rexglue_guide::native::ReadFriends(done);                                            // XFriendsCreateEnumerator
 //   rexglue_guide::native::SendCrate(to, description, data, done);                       // the title's gifts
+//   rexglue_guide::native::net::OpenSocket(2), net::SendTo(...), sessions::Create(...)   // online play
 //
 // Everything here runs on the thread that builds the app's ImGui frames, except the calls marked "any thread". Every
 // `done` is called from Frame (or Shutdown).
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -185,6 +189,10 @@ LivePlayer GetLivePlayer();
 // Any thread. False without StartLive; done is not called then.
 bool ReadFriends(FriendsDone done);
 
+// Whether a player (by XUID) is the signed in player's friend, as of the backend's last sync (XUserAreUsersFriends).
+// Any thread. False without StartLive.
+bool IsFriend(uint64_t xuid);
+
 // The achievements the player unlocked (all of them, or the new ones: each reaches the server once). Sent when the
 // server can be reached, from Frame. Any thread.
 void ReportAchievements(const std::vector<LiveAchievement>& unlocked);
@@ -197,5 +205,132 @@ bool SendCrate(uint64_t to, const std::string& description, std::vector<uint8_t>
 // Up to `max` of the crates waiting for the player under title_id, handed over (the server forgets them), and how many
 // more wait. `done` is called as SendCrate's is. The mock holds none. Any thread. False without StartLive.
 bool ReceiveCrates(uint32_t max, CratesReceived done);
+
+// Online play: the title's sockets and XNet (net), and its Xbox Live sessions (sessions), the same ones a recompiled
+// title gets through its imports, called directly. Peers address each other as on a console: a peer's XNADDR in a
+// session (XNKID) becomes an IN_ADDR the title sends to and hears from, and the datagrams go straight to it, or through
+// the RexLiveless server's relay when its network can't be reached directly. Copies of a title on one PC each take a
+// port slot of their own, so System Link and online play work between them too.
+//
+// Everything is keyed by the title_id StartLive was given, so a title with its own id (a decompilation beside its
+// recompilation) never meets the other's players. Sessions need a server: with the mock, or before the player is
+// signed in, searches find nothing and a hosted session is known only to this copy. Any thread; the session and QoS
+// calls wait on the server (up to a few seconds each), so a title calls them off its frame.
+namespace net {
+
+// XNADDR (36 bytes), XNKID (8) and XNKEY (16), as a console lays them out.
+using XnAddr = std::array<uint8_t, 36>;
+using XnKid = std::array<uint8_t, 8>;
+using XnKey = std::array<uint8_t, 16>;
+
+// A title socket of the console's type (1 stream, 2 datagram; VDP is UDP underneath): its handle, or 0 (LastError).
+uint32_t OpenSocket(uint32_t type);
+// closesocket; false when there is no such socket.
+bool CloseSocket(uint32_t socket);
+// setsockopt with the console's level and option numbers (SO_BROADCAST, SO_SNDBUF, SO_RCVBUF, TCP_NODELAY; the rest
+// do not apply on a PC and are taken as set). False when there is no such socket.
+bool SetSocketOption(uint32_t socket, uint32_t level, uint32_t option, int value);
+// ioctlsocket FIONBIO.
+bool SetSocketNonBlocking(uint32_t socket, bool on);
+// bind to the title's port (any address); this copy's slot moves the real port. False with LastError set.
+bool BindSocket(uint32_t socket, uint16_t port);
+// select on one socket: 1 readable, 0 not within timeout_ms, -1 for an error.
+int SocketReadable(uint32_t socket, int timeout_ms);
+// sendto: `address` is the IPv4 address as a number (a peer's IN_ADDR from XnAddrToInAddr, a broadcast, or a plain
+// address). The bytes sent, or -1 with LastError set.
+int SendTo(uint32_t socket, const void* data, uint32_t size, uint32_t address, uint16_t port);
+// recvfrom: one datagram, and where it came from as the title addresses it (a peer by its IN_ADDR). The bytes, or -1
+// with LastError set (WSAEWOULDBLOCK when there is none on a non blocking socket).
+int ReceiveFrom(uint32_t socket, void* buffer, uint32_t size, uint32_t* address, uint16_t* port);
+// WSAGetLastError, for the calling thread.
+uint32_t LastError();
+
+// XNetGetTitleXnAddr: this copy's XNADDR, and the XNET_GET_XNADDR flags (ethernet and static, online once signed in
+// to a server). It carries the signed in account, so peers know whose address it is.
+uint32_t GetTitleXnAddr(XnAddr* address);
+// XNetXnAddrToInAddr and XNetInAddrToXnAddr: a peer's XNADDR in a session (kid null for none) to the IN_ADDR the
+// title sends to and hears it from, and back (false for an IN_ADDR no peer has).
+uint32_t XnAddrToInAddr(const XnAddr& address, const XnKid* kid);
+bool InAddrToXnAddr(uint32_t in_addr, XnAddr* address, XnKid* kid);
+
+// XNetQosLookup's answer for one session's host: contacted, what its host listens with (XNetQosListen's data, from
+// the server), and the round trip and bandwidth a console would report for a good connection.
+struct QosAnswer {
+  bool contacted = true;
+  std::vector<uint8_t> data;
+  uint32_t rtt_min_ms = 30;
+  uint32_t rtt_median_ms = 50;
+  uint32_t up_bits_per_second = 8 * 1024 * 1024;
+  uint32_t down_bits_per_second = 8 * 1024 * 1024;
+};
+// XNetQosLookup of the sessions' hosts, one answer each.
+std::vector<QosAnswer> QosLookup(const std::vector<XnKid>& sessions);
+// XNetQosListen with data: what the hosted session answers probes with, published with it.
+void QosListen(const XnKid& session, std::vector<uint8_t> data);
+
+}  // namespace net
+
+namespace sessions {
+
+// XSESSION_INFO: the session id (XNKID), its host's XNADDR and its key exchange key (60 bytes).
+using SessionInfo = std::array<uint8_t, 60>;
+
+// A property a session advertises (XUSER_PROPERTY): its id and XUSER_DATA type (the id's top four bits), and its
+// value: a number's bits for the numeric types (an int32 or a float in the low 32), the text of a string (type 4),
+// the bytes of a blob (type 6).
+struct Property {
+  uint32_t id = 0;
+  uint8_t type = 0;
+  uint64_t value = 0;
+  std::u16string text;
+  std::vector<uint8_t> blob;
+};
+
+// A context (XUSER_CONTEXT): its id and value.
+using Context = std::pair<uint32_t, uint32_t>;
+
+// XSessionCreate for the title's handle of a session. The host (flags bit 0, XSESSION_CREATE_HOST) makes its info (a
+// new id, this copy's XNADDR, a key) and a nonce into *info and *nonce and publishes the session; a joiner gives the
+// info it found in *info. The console's result (0).
+uint32_t Create(uint32_t handle, uint32_t flags, uint32_t slots_public, uint32_t slots_private, SessionInfo* info, uint64_t* nonce);
+// XSessionModify, XSessionJoin* and XSessionLeave* (count players), XSessionDelete.
+uint32_t Modify(uint32_t handle, uint32_t flags, uint32_t slots_public, uint32_t slots_private);
+uint32_t Join(uint32_t handle, uint32_t count);
+uint32_t Leave(uint32_t handle, uint32_t count);
+uint32_t Delete(uint32_t handle);
+
+// XUserSetContext and XUserSetProperty: what the title's sessions advertise. XUserGetContext: a context's value, 0
+// when it was never set.
+void SetContext(uint32_t id, uint32_t value);
+void SetProperty(const Property& property);
+uint32_t GetContext(uint32_t id);
+
+// A session the server lists: its info, open and filled slots, its properties and contexts (with any the search
+// filtered on that its host did not set).
+struct Found {
+  SessionInfo info{};
+  uint32_t open_public = 0, open_private = 0;
+  uint32_t filled_public = 0, filled_private = 0;
+  std::vector<Property> properties;
+  std::vector<Context> contexts;
+};
+
+// XSessionSearch: up to max_results of the title's sessions other players host. XSessionSearchByID: one by its id,
+// none once it has ended.
+std::vector<Found> Search(uint32_t max_results, const std::vector<Property>& filter_properties, const std::vector<Context>& filter_contexts);
+std::optional<Found> SearchById(const net::XnKid& kid);
+
+// XInviteSend: the player's friend (by XUID) invited to the session this copy hosts, in the background. False when
+// nothing is hosted or they are no friend.
+bool SendInvite(uint64_t xuid);
+
+// XInviteGetAcceptedInfo: the invite the player accepted last (who sent it and the session), if any.
+struct AcceptedInvite {
+  uint64_t inviter = 0;
+  SessionInfo info{};
+};
+std::optional<AcceptedInvite> GetAcceptedInvite();
+
+}  // namespace sessions
 
 }  // namespace rexglue_guide::native

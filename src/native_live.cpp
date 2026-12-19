@@ -22,6 +22,7 @@
 
 #include "backend.h"
 #include "http.h"
+#include "live.h"
 #include "log.h"
 #include "rexglue_guide/native.h"
 
@@ -41,6 +42,9 @@ constexpr size_t kPasswordLength = 64;
 
 struct State {
   std::unique_ptr<Backend> backend;
+  // Held to make or drop the backend, and by live::Snapshot, which the game's threads call (the networking).
+  std::mutex backend_mutex;
+  std::atomic<uint32_t> title_id{0};
   LiveOptions options;
   std::string title;  // options.title_id as the server writes it, 8 hex digits
   std::atomic<LiveStatus> status{LiveStatus::kOff};
@@ -276,7 +280,10 @@ void Stop() {
   }
   // Crate calls still on their way are dropped with the worker: their done is never called.
   state.worker.reset();
-  state.backend.reset();
+  {
+    std::lock_guard lock(state.backend_mutex);
+    state.backend.reset();
+  }
   state.status = LiveStatus::kOff;
 }
 
@@ -295,6 +302,8 @@ void StartLive(LiveOptions options) {
   state.signed_in_at = -1.0;
   state.gamertag = state.options.gamertag;
   state.status = LiveStatus::kSigningIn;
+  state.title_id = state.options.title_id;
+  std::lock_guard backend_lock(state.backend_mutex);
   if (live::IsServer(state)) {
     state.backend = CreateServerBackend(state.options.data_dir, state.options.server);
     state.worker = std::make_unique<http::Worker>();
@@ -412,3 +421,27 @@ bool ReceiveCrates(uint32_t max, CratesReceived done) {
 }
 
 }  // namespace rexglue_guide::native
+
+// The live state the networking, sessions and stats read (live.h), in a native host: player 1 is the account StartLive
+// signed in; there are no others.
+namespace rexglue_guide::live {
+
+LiveSnapshot Snapshot(int user) {
+  native::live::State& state = native::live::Get();
+  std::lock_guard lock(state.backend_mutex);
+  if (user != 0 || !state.backend) {
+    return {};
+  }
+  return state.backend->Snapshot();
+}
+
+bool Online() {
+  const LiveSnapshot s = Snapshot();
+  return s.signed_in && s.connected;
+}
+
+uint32_t TitleId() {
+  return native::live::Get().title_id;
+}
+
+}  // namespace rexglue_guide::live
