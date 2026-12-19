@@ -129,6 +129,7 @@ struct LiveOptions {
   std::string server;              // kServer: "http(s)://host:port"; empty for REXLIVELESS_SERVER, else the RexLiveless server
   uint32_t title_id = 0;           // the title being played, as the server keys it
   std::string title_name;          // its name, the player's presence while they play (UTF-8)
+  std::string build;               // the program's build name, sent with leaderboard scores (a server may refuse older builds)
 };
 
 enum class LiveStatus {
@@ -332,5 +333,79 @@ struct AcceptedInvite {
 std::optional<AcceptedInvite> GetAcceptedInvite();
 
 }  // namespace sessions
+
+// Stats and leaderboards (XSessionWriteStats, XUserReadStats, XUserCreateStatsEnumeratorBy*), kept by the server per
+// title (LiveOptions::title_id), one row per player per view. Which property feeds which column of a view, and how it
+// adds up, is the title's SPA: a native host gives it (SetSpa) before writing or reading. Writes go to the server in
+// the background; reads ask it and wait for the answer (a few seconds at most), so call them off the game's thread.
+// Only the signed in player's own stats are written. Any thread.
+namespace stats {
+
+// The title's SPA: its XDBF, as the title resource of its XEX holds it (the stats views in its XVC2 table, their names
+// in its string table). False when it is no XDBF with an XVC2 table.
+bool SetSpa(std::vector<uint8_t> xdbf);
+
+// An XUSER_DATA value: its type (1 int32, 2 int64, 3 double, 4 unicode, 5 float, 6 binary, 7 date time, 0xFF none), a
+// number for the integer types and date times, a real for double and float, and a string's UTF-16BE bytes (with its
+// terminator) or a blob's bytes, as the console keeps them.
+struct Value {
+  uint8_t type = 0xFF;
+  int64_t number = 0;
+  double real = 0.0;
+  std::vector<uint8_t> data;
+};
+
+// XSESSION_VIEW_PROPERTIES: the properties written to a view.
+struct Property {
+  uint32_t id = 0;
+  Value value;
+};
+struct ViewProperties {
+  uint32_t view = 0;
+  std::vector<Property> properties;
+};
+
+// XSessionWriteStats: a player's properties per view, mapped to the views' columns by the SPA and sent. The console's
+// result: 0, or 1627 (ERROR_FUNCTION_FAILED) when scores can't be posted now.
+uint32_t Write(uint64_t xuid, const std::vector<ViewProperties>& views);
+
+// XUSER_STATS_SPEC: a view and the columns asked of it (0xFFFF rank, 0xFFFE rating, 0xFFFD gamer name, or a column of
+// the view).
+struct Spec {
+  uint32_t view = 0;
+  std::vector<uint16_t> columns;
+};
+
+// A read's view, its rows and their columns (the spec's, in its order); a column the player has no value in yet has the
+// column's type and no value.
+struct Column {
+  uint16_t id = 0;
+  Value value;
+};
+struct Row {
+  uint64_t xuid = 0;
+  uint32_t rank = 0;  // 0: not ranked
+  int64_t rating = 0;
+  std::string gamertag;
+  std::vector<Column> columns;
+};
+struct View {
+  uint32_t id = 0;
+  uint32_t total = 0;  // the rows the view has on the server
+  std::vector<Row> rows;
+};
+
+// XUserReadStats: a row per player, in the order asked, ranked or not; one view per spec.
+std::vector<View> ReadPlayers(uint32_t title_id, const std::vector<uint64_t>& xuids, const std::vector<Spec>& specs);
+
+// XUserCreateStatsEnumeratorByXuid (the rows around that player), ByRank (from that rank, 1 the top) and ByRating
+// (from that rating): up to `rows` rows of each view.
+enum class Pivot { kXuid, kRank, kRating };
+std::vector<View> Enumerate(uint32_t title_id, Pivot by, uint64_t pivot, uint32_t rows, const std::vector<Spec>& specs);
+
+// Whether a view's column holds a string (the gamer name, a unicode or binary column), for a results buffer's size.
+bool IsStringColumn(uint32_t view, uint16_t column);
+
+}  // namespace stats
 
 }  // namespace rexglue_guide::native

@@ -31,11 +31,12 @@ function(_rexglue_guide_embed_assets target dir)
 endfunction()
 
 # Without rexglue: the on-screen keyboard and what it draws with, the mock and
-# server backends for Live, the sockets and XNet core, and the native host that
-# runs them (src/native_host.cpp, src/native_live.cpp, src/native_net.cpp).
+# server backends for Live, the sockets and XNet core, the stats core, and the
+# native host that runs them (src/native_host.cpp, src/native_live.cpp,
+# src/native_net.cpp, src/native_stats.cpp).
 function(_rexglue_guide_attach_native target)
   set(dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
-  set(sources assets.cpp audio.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp live_sessions.cpp mock_backend.cpp native_host.cpp native_live.cpp native_net.cpp net.cpp pad_style.cpp server_backend.cpp ui.cpp)
+  set(sources assets.cpp audio.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp live_sessions.cpp live_stats.cpp mock_backend.cpp native_host.cpp native_live.cpp native_net.cpp native_stats.cpp net.cpp pad_style.cpp server_backend.cpp ui.cpp)
   list(TRANSFORM sources PREPEND ${dir}/src/)
   target_sources(${target} PRIVATE ${sources})
   _rexglue_guide_embed_assets(${target} ${dir})
@@ -85,6 +86,7 @@ function(rexglue_guide_attach target)
     ${dir}/src/live_sessions.cpp
     ${dir}/src/live_sessions_xam.cpp
     ${dir}/src/live_stats.cpp
+    ${dir}/src/live_stats_xam.cpp
     ${dir}/src/live_storage.cpp
     ${dir}/src/mock_backend.cpp
     ${dir}/src/net.cpp

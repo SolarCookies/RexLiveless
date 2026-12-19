@@ -444,4 +444,9 @@ uint32_t TitleId() {
   return native::live::Get().title_id;
 }
 
+// The build name StartLive was given (LiveOptions::build), sent with leaderboard scores.
+const std::string& Build() {
+  return native::live::Get().options.build;
+}
+
 }  // namespace rexglue_guide::live
