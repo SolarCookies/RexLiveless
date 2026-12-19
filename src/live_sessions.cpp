@@ -89,6 +89,15 @@ std::string TitleId() {
   return t;
 }
 
+// The server's reason for an error answer (its "error" field), or `fallback`.
+std::string ServerError(const http::Response& r, const char* fallback) {
+  try {
+    return json::parse(r.body).value("error", fallback);
+  } catch (...) {
+    return fallback;
+  }
+}
+
 http::Response Api(const std::string& method, const std::string& path, const json& body = nullptr) {
   const LiveSnapshot s = live::Snapshot();
   if (!s.signed_in || s.token.empty()) return {};
@@ -318,7 +327,7 @@ uint32_t SessionSearchById(const uint8_t* buf) {
   Store32(out + 4, 0);
 
   json session;
-  const auto r = Api("GET", "/api/sessions/" + id);
+  const auto r = Api("GET", "/api/sessions/" + id + "?title_id=" + TitleId());
   if (r.status == 200) {
     try {
       session = json::parse(r.body).at("session");
@@ -444,9 +453,9 @@ std::string HostedSessionId() {
 }
 
 bool AcceptInvite(const std::string& session_id, uint64_t inviter, std::string* error) {
-  const auto r = Api("GET", "/api/sessions/" + session_id);
+  const auto r = Api("GET", "/api/sessions/" + session_id + "?title_id=" + TitleId());
   if (r.status != 200) {
-    if (error) *error = r.status == 404 ? "That game has ended." : "Couldn't reach RexLiveless.";
+    if (error) *error = r.status == 404 ? ServerError(r, "That game has ended.") : "Couldn't reach RexLiveless.";
     return false;
   }
   try {
@@ -505,7 +514,7 @@ bool FetchQos(const uint8_t kid[8], std::vector<uint8_t>* data) {
       return true;
     }
   }
-  const auto r = Api("GET", "/api/sessions/" + id);
+  const auto r = Api("GET", "/api/sessions/" + id + "?title_id=" + TitleId());
   if (r.status != 200) return false;
   try {
     *data = Unhex(json::parse(r.body).at("session").value("qos", ""));
