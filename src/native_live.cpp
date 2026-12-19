@@ -12,9 +12,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -23,6 +26,7 @@
 #include "backend.h"
 #include "http.h"
 #include "live.h"
+#include "live_sessions.h"
 #include "log.h"
 #include "rexglue_guide/native.h"
 
@@ -60,6 +64,8 @@ struct State {
   LivePlayer player;
 
   std::unique_ptr<http::Worker> worker;  // crate calls
+
+  std::set<uint64_t> invites_asked;  // the game invites (notification ids) the player was asked about this run
 };
 
 State& Get() {
@@ -205,6 +211,62 @@ bool FriendsReady(const State& state) {
 
 }  // namespace
 
+// The player's answer to a game invite (PromptInvites). Join Game fetches the invited session and keeps it as the
+// accepted invite (sessions::StoreAcceptedInvite, which waits on the server, so off the drawing thread); once it is
+// kept the invite is dropped and the app told (LiveOptions::invite_accepted), as the Guide closes and tells the title.
+// A session that cannot be joined says why, the invite left as it is. Decline drops the invite; backed out of, it is
+// only marked read.
+void AnswerInvite(uint64_t id, const std::string& session, uint64_t inviter, int pressed) {
+  State& state = Get();
+  if (!state.backend) {
+    return;
+  }
+  if (pressed == 1) {
+    state.backend->Dismiss(id);
+    return;
+  }
+  if (pressed != 0) {
+    state.backend->MarkRead(id);
+    return;
+  }
+  std::thread([id, session, inviter] {
+    std::string error;
+    const bool ok = !session.empty() && rexglue_guide::sessions::StoreAcceptedInvite(session, inviter, &error);
+    State& state = Get();
+    std::lock_guard lock(state.mutex);
+    state.answers.push_back([id, ok, error] {
+      State& state = Get();
+      if (!ok) {
+        ShowMessage({.title = "Game Invite", .body = error.empty() ? "That game has ended." : error, .buttons = {"OK"}});
+        return;
+      }
+      if (state.backend) {
+        state.backend->Dismiss(id);
+      }
+      RG_INFO("RexLiveless: a game invite was accepted");
+      if (state.options.invite_accepted) {
+        state.options.invite_accepted();
+      }
+    });
+  }).detach();
+}
+
+// Each game invite the server holds for the player, asked about once, with the Guide's message (guide_friends.cpp
+// OpenNotification): "<who> invited you to their garden.", Join Game or Decline.
+void PromptInvites(State& state) {
+  for (const Notification& n : state.backend->notifications()) {
+    if (n.kind != NotificationKind::kInvite || !n.unread || !state.invites_asked.insert(n.id).second) {
+      continue;
+    }
+    MessageRequest request;
+    request.title = "Game Invite";
+    request.body = n.from + " " + n.text + ".";
+    request.buttons = {"Join Game", "Decline"};
+    request.done = [id = n.id, session = n.session_id, inviter = n.from_xuid](int pressed) { AnswerInvite(id, session, inviter, pressed); };
+    ShowMessage(std::move(request));
+  }
+}
+
 void Update(float dt) {
   State& state = Get();
   if (!state.backend) {
@@ -242,6 +304,7 @@ void Update(float dt) {
   if (state.signed_in_at < 0.0) {
     state.signed_in_at = state.clock;
   }
+  PromptInvites(state);
   if (!FriendsReady(state)) {
     return;
   }

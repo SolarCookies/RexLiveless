@@ -130,6 +130,11 @@ struct LiveOptions {
   uint32_t title_id = 0;           // the title being played, as the server keys it
   std::string title_name;          // its name, the player's presence while they play (UTF-8)
   std::string build;               // the program's build name, sent with leaderboard scores (a server may refuse older builds)
+  // Called from Frame once the player accepted a game invite. The native host asks about each invite the server holds
+  // for the player with the Guide's "Game Invite" message (Join Game or Decline); Join Game keeps the invited session as
+  // the accepted invite, then this is called, and the title reads it with sessions::GetAcceptedInvite, as a console's
+  // title hears XN_LIVE_INVITE_ACCEPTED and calls XInviteGetAcceptedInfo.
+  std::function<void()> invite_accepted;
 };
 
 enum class LiveStatus {

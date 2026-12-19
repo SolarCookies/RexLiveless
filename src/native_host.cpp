@@ -56,10 +56,12 @@ struct State {
   Host host;
   std::unique_ptr<ui::Textures> textures;
   Keyboard keyboard;
+  MessageDialog message;
 
-  // Requests from ShowKeyboard, opened one at a time by Frame.
+  // Requests from ShowKeyboard and live::ShowMessage, opened one at a time by Frame (a keyboard before a message).
   std::mutex mutex;
   std::deque<KeyboardRequest> waiting;
+  std::deque<MessageRequest> messages;
 
   // After the keyboard closes the input stays held until everything pressed is let go, so the press that closed it
   // (A on Done, Start, Enter) never reaches the game as a press of its own.
@@ -157,28 +159,51 @@ KeyInput KeysOf(State& state, const FrameInput& now, float dt) {
   return keys;
 }
 
-// The next waiting request, opened when no keyboard is up.
+// The next waiting request, opened when no keyboard or message box is up: a keyboard first, then a message.
 void OpenNext(State& state) {
-  if (state.keyboard.active()) {
+  if (state.keyboard.active() || state.message.active()) {
     return;
   }
-  std::optional<KeyboardRequest> next;
+  std::optional<KeyboardRequest> keyboard;
+  std::optional<MessageRequest> message;
   {
     std::lock_guard lock(state.mutex);
     if (!state.waiting.empty()) {
-      next = std::move(state.waiting.front());
+      keyboard = std::move(state.waiting.front());
       state.waiting.pop_front();
+    } else if (!state.messages.empty()) {
+      message = std::move(state.messages.front());
+      state.messages.pop_front();
     }
   }
-  if (next) {
-    state.keyboard.Open(std::move(*next));
+  if (keyboard) {
+    state.keyboard.Open(std::move(*keyboard));
+    state.draining = false;
+  } else if (message) {
+    state.message.Open(std::move(*message));
     state.draining = false;
   }
 }
 
 void UpdateOpen(State& state) {
   std::lock_guard lock(state.mutex);
-  state.open = state.keyboard.active() || state.draining || !state.waiting.empty();
+  state.open = state.keyboard.active() || state.message.active() || state.draining || !state.waiting.empty() || !state.messages.empty();
+}
+
+// A message box's presses this frame: the pad's d-pad or left stick up and down, A and B, the keyboard's Enter and
+// Escape, and the mouse.
+MessageInput MessageInputOf(const FrameInput& now, const FrameInput& before) {
+  constexpr float kStick = 0.5f;
+  const auto pressed = [&](uint16_t bit) { return (now.buttons & bit) != 0 && (before.buttons & bit) == 0; };
+  MessageInput in;
+  in.up = pressed(pad_button::kDpadUp) || (now.ly > kStick && before.ly <= kStick);
+  in.down = pressed(pad_button::kDpadDown) || (now.ly < -kStick && before.ly >= -kStick);
+  in.accept = pressed(pad_button::kA) || (now.enter && !before.enter);
+  in.back = pressed(pad_button::kB) || (now.escape && !before.escape);
+  in.mouse_valid = now.mouse_valid;
+  in.mouse_pos = ImVec2(now.mouse_x, now.mouse_y);
+  in.mouse_clicked = now.mouse_down && !before.mouse_down;
+  return in;
 }
 
 }  // namespace
@@ -187,6 +212,17 @@ namespace live {
 
 bool HostInstalled() {
   return gInstalled;
+}
+
+bool ShowMessage(MessageRequest request) {
+  if (!gInstalled) {
+    return false;
+  }
+  State& state = Get();
+  std::lock_guard lock(state.mutex);
+  state.messages.push_back(std::move(request));
+  state.open = true;
+  return true;
 }
 
 }  // namespace live
@@ -213,14 +249,22 @@ void Shutdown() {
   }
   State& state = Get();
   state.keyboard.Cancel();
+  state.message.Cancel();
   std::deque<KeyboardRequest> waiting;
+  std::deque<MessageRequest> messages;
   {
     std::lock_guard lock(state.mutex);
     waiting.swap(state.waiting);
+    messages.swap(state.messages);
   }
   for (KeyboardRequest& request : waiting) {
     if (request.done) {
       request.done(std::nullopt);
+    }
+  }
+  for (MessageRequest& request : messages) {
+    if (request.done) {
+      request.done(-1);
     }
   }
   live::Stop();
@@ -243,7 +287,16 @@ void Frame(const FrameInput& input, float dt) {
   }
 
   OpenNext(state);
-  if (state.keyboard.active()) {
+  if (state.message.active()) {
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    ui::SetScale(std::clamp(std::min(display.y / 1080.0f, display.x / 1920.0f), 0.5f, 4.0f));
+    ImDrawList* const list = state.host.draw_list ? state.host.draw_list() : ImGui::GetForegroundDrawList();
+    state.message.Update(MessageInputOf(input, state.before));
+    state.message.Draw(list, display);
+    if (!state.message.active()) {
+      state.draining = true;
+    }
+  } else if (state.keyboard.active()) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     ui::SetScale(std::clamp(std::min(display.y / 1080.0f, display.x / 1920.0f), 0.5f, 4.0f));
     NavInput nav;

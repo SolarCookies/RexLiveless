@@ -36,7 +36,7 @@ endfunction()
 # src/native_net.cpp, src/native_stats.cpp).
 function(_rexglue_guide_attach_native target)
   set(dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
-  set(sources assets.cpp audio.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp live_sessions.cpp live_stats.cpp mock_backend.cpp native_host.cpp native_live.cpp native_net.cpp native_stats.cpp net.cpp pad_style.cpp server_backend.cpp ui.cpp)
+  set(sources assets.cpp audio.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp live_sessions.cpp live_stats.cpp mock_backend.cpp native_host.cpp native_live.cpp native_message.cpp native_net.cpp native_stats.cpp net.cpp pad_style.cpp server_backend.cpp ui.cpp)
   list(TRANSFORM sources PREPEND ${dir}/src/)
   target_sources(${target} PRIVATE ${sources})
   _rexglue_guide_embed_assets(${target} ${dir})
