@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <random>
 #include <string>
 #include <thread>
@@ -193,13 +194,16 @@ bool IsLocalAddress(uint32_t ip) {
 }
 
 // Title ports are the System Link pair 1000/1001; the slot stride leaves room
-// for titles that use a few ports around them.
+// for titles that use a few ports around them. 32 slots, so a PC running many
+// copies at once (tests, or several players on one machine) still gives each
+// its own pair; a search's broadcast goes to every slot's port.
 constexpr uint16_t kBasePort = 1001;
 constexpr uint16_t kSlotStride = 10;
-constexpr uint16_t kSlotCount = 8;
+constexpr uint16_t kSlotCount = 32;
 
 std::mutex g_offset_mutex;
 bool g_offset_resolved = false;
+bool g_slots_full = false;  // every slot was taken when this copy chose one
 uint16_t g_offset = 0;
 std::unordered_map<uint16_t, native_t> g_reservations;
 
@@ -228,6 +232,18 @@ void ReleaseReservation(uint16_t port) {
   if (it == g_reservations.end()) return;
   CloseNative(it->second);
   g_reservations.erase(it);
+}
+
+void KeepReservation(uint16_t title_port, uint16_t port) {
+  if (title_port != kBasePort - 1 && title_port != kBasePort) return;  // only the slot's own pair is reserved
+  std::lock_guard lock(g_offset_mutex);
+  if (g_reservations.count(port)) return;
+  const native_t s = ReservePort(port);
+  if (s == kBadNative) {
+    RG_WARN("Rexglue Guide: System Link port {} could not be kept for this copy after its socket closed", port);
+    return;
+  }
+  g_reservations[port] = s;
 }
 
 namespace {
@@ -810,6 +826,7 @@ bool CloseSock(uint32_t handle) {
     g_socks.erase(it);
   }
   CloseNative(s->fd);
+  if (s->type == 2 && s->host_port) KeepReservation(s->title_port, s->host_port);
   return true;
 }
 
@@ -854,13 +871,25 @@ bool BindSock(Sock& s, uint16_t title_port) {
   const sockaddr_in addr = Native(htonl(INADDR_ANY), port);
   if (bind(s.fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
     t_last_error = NativeError();
-    RG_ERROR("Rexglue Guide: bind to port {} failed ({})", port, t_last_error);
+    if (t_last_error == kWsaEAddrInUse) {
+      // Another socket of this copy, another copy or another program holds the
+      // port: the title's bind fails as it would on a console whose port is
+      // taken, and the title goes on without that socket.
+      RG_WARN("Rexglue Guide: port {} (the title's {}, {}) is already in use on this PC, so the title's socket can't bind it{}", port, title_port, s.type == 1 ? "stream" : "datagram", g_slots_full ? std::format(": all {} System Link port slots were taken by other copies when this one started", kSlotCount) : std::string());
+    } else {
+      RG_ERROR("Rexglue Guide: bind to port {} failed ({})", port, t_last_error);
+    }
     return false;
   }
   sockaddr_in bound{};
   socklen_t len = sizeof(bound);
   getsockname(s.fd, reinterpret_cast<sockaddr*>(&bound), &len);
   s.host_port = ntohs(bound.sin_port);
+  if (title_port) {
+    // Said once a run: the log hook is not set yet when the slot is chosen at the start.
+    static std::once_flag said;
+    std::call_once(said, [] { RG_INFO("Rexglue Guide: this copy's System Link ports are {} and {} (slot {})", kBasePort - 1 + PortOffset(), kBasePort + PortOffset(), PortOffset() / kSlotStride); });
+  }
   if (s.nonblocking) SetNonBlocking(s.fd, true);
   if (s.type != 1 && s.title_port) StartRelayRegistration(s);
   return true;
@@ -951,6 +980,7 @@ uint16_t PortOffset() {
     }
     if (a != kBadNative) CloseNative(a);
   }
+  g_slots_full = true;
   RG_WARN("Rexglue Guide: every System Link port slot is taken; using offset 0");
   return g_offset;
 }

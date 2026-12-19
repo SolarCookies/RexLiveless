@@ -80,6 +80,10 @@ bool Readable(native_t s, int timeout_ms);
 // The System Link port this copy reserved for its slot, given up when a title
 // socket binds it.
 void ReleaseReservation(uint16_t port);
+// A System Link port of this copy's slot reserved again once the title socket
+// that held it closes, so another copy starting while this one has System Link
+// sockets closed (between sessions) can't take the slot from under it.
+void KeepReservation(uint16_t title_port, uint16_t port);
 
 // --------------------------------------------------------------- tokens --
 
