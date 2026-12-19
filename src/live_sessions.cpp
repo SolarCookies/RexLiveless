@@ -130,20 +130,6 @@ json AttrsJson(bool contexts) {
   return list;
 }
 
-// This start of the game, random: the server drops the sessions this account
-// published for the title from any other run (listings a game that quit or
-// crashed never deleted), which a guest would otherwise join under a session
-// id the host no longer has.
-const std::string& RunId() {
-  static const std::string run = [] {
-    std::random_device rd;
-    uint8_t bytes[16];
-    for (uint8_t& b : bytes) b = uint8_t(rd());
-    return Hex(bytes, sizeof(bytes));
-  }();
-  return run;
-}
-
 // Registers (or refreshes) the hosted session with the server. Call with
 // g_mutex held.
 void PublishLocked(const Session& s) {
@@ -224,6 +210,20 @@ Found FoundFromJson(const json& s, const std::vector<Property>& filter_propertie
 }
 
 }  // namespace
+
+// This start of the game, random: the server drops the sessions this account
+// published for the title from any other run (listings a game that quit or
+// crashed never deleted), which a guest would otherwise join under a session
+// id the host no longer has, and those of a run that stopped syncing.
+const std::string& RunId() {
+  static const std::string run = [] {
+    std::random_device rd;
+    uint8_t bytes[16];
+    for (uint8_t& b : bytes) b = uint8_t(rd());
+    return Hex(bytes, sizeof(bytes));
+  }();
+  return run;
+}
 
 // ---------------------------------------------------- the title's sessions --
 

@@ -21,6 +21,7 @@
 #include "assets.h"
 #include "backend.h"
 #include "http.h"
+#include "live_sessions.h"
 #include "log.h"
 
 namespace rexglue_guide {
@@ -661,7 +662,8 @@ class ServerBackend final : public Backend {
             {"title_id", title_id_},
             {"title_name", presence_},
             {"theme_id", theme_in_use_},
-            {"platform", ThisPlatform()}};
+            {"platform", ThisPlatform()},
+            {"run", sessions::RunId()}};
   }
 
   void Sync() {

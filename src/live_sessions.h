@@ -75,6 +75,12 @@ std::optional<Found> SearchById(const uint8_t kid[8]);
 // Hex session id of the LIVE session this title hosts, or empty.
 std::string HostedSessionId();
 
+// This start of the game (random hex). Sessions are published under it, and the
+// presence heartbeat carries it: the server keeps a run's sessions while that
+// run keeps syncing, and drops those of a run that stopped (a game killed or
+// crashed never deletes its own).
+const std::string& RunId();
+
 // ---------------------------------------------------------------- invites --
 
 // An invite the player accepted: who sent it and the session's info.
