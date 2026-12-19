@@ -82,7 +82,7 @@ NotificationKind KindOf(const std::string& kind) {
 
 class ServerBackend final : public Backend {
  public:
-  explicit ServerBackend(std::filesystem::path data_dir)
+  ServerBackend(std::filesystem::path data_dir, std::string server_url)
       : account_path_(data_dir / "account.json"),
         gamerpic_dir_(data_dir / "gamerpics"),
         theme_dir_(data_dir / "themes"),
@@ -90,7 +90,7 @@ class ServerBackend final : public Backend {
         game_gamerpic_dir_(data_dir / "game_gamerpics"),
         achievement_icon_dir_(data_dir / "achievement_icons") {
     const char* env = std::getenv("REXLIVELESS_SERVER");
-    server_url_ = env && *env ? env : kDefaultServer;
+    server_url_ = !server_url.empty() ? std::move(server_url) : env && *env ? env : kDefaultServer;
     http::ParseUrl(server_url_, &endpoint_);
     LoadAccount();
     // A remembered account is who the player is from the start: titles read
@@ -1168,8 +1168,8 @@ class ServerBackend final : public Backend {
 
 }  // namespace
 
-std::unique_ptr<Backend> CreateServerBackend(std::filesystem::path data_dir) {
-  return std::make_unique<ServerBackend>(std::move(data_dir));
+std::unique_ptr<Backend> CreateServerBackend(std::filesystem::path data_dir, std::string server_url) {
+  return std::make_unique<ServerBackend>(std::move(data_dir), std::move(server_url));
 }
 
 }  // namespace rexglue_guide

@@ -6,8 +6,54 @@
 # The sources compile straight into the game executable rather than a static
 # library: the Guide defines XAM import functions, and only object files are
 # sure to win over the rexglue runtime DLL's versions at link time.
+#
+# A project without rexglue (no rexglue_setup_target: a decompiled title, which
+# is native code with no XAM imports to replace) gets the parts that need no
+# runtime instead, and calls them itself through include/rexglue_guide/native.h.
+# The target is compiled with REXGLUE_GUIDE_NATIVE=1 then. It needs ImGui and
+# SDL3 on its include path, as the rexglue build has them.
+
+# src/assets.cpp includes "<asset>.inc" for each file in assets/: the bytes as
+# a comma-separated list, generated here since #embed needs clang 19.
+function(_rexglue_guide_embed_assets target dir)
+  set(inc_dir ${CMAKE_BINARY_DIR}/rexglue_guide_assets)
+  file(GLOB_RECURSE asset_files CONFIGURE_DEPENDS ${dir}/assets/*)
+  foreach(asset ${asset_files})
+    file(RELATIVE_PATH rel ${dir}/assets ${asset})
+    set(inc ${inc_dir}/${rel}.inc)
+    if(NOT EXISTS ${inc} OR ${asset} IS_NEWER_THAN ${inc})
+      file(READ ${asset} hex HEX)
+      string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+      file(WRITE ${inc} "${hex}\n")
+    endif()
+  endforeach()
+  target_include_directories(${target} PRIVATE ${inc_dir})
+endfunction()
+
+# Without rexglue: the on-screen keyboard and what it draws with, the mock and
+# server backends for Live, and the native host that runs them
+# (src/native_host.cpp, src/native_live.cpp).
+function(_rexglue_guide_attach_native target)
+  set(dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
+  set(sources assets.cpp audio.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp mock_backend.cpp native_host.cpp native_live.cpp pad_style.cpp server_backend.cpp ui.cpp)
+  list(TRANSFORM sources PREPEND ${dir}/src/)
+  target_sources(${target} PRIVATE ${sources})
+  _rexglue_guide_embed_assets(${target} ${dir})
+  target_include_directories(${target} PRIVATE ${dir}/include ${dir}/third_party)
+  target_compile_definitions(${target} PRIVATE REXGLUE_GUIDE_NATIVE=1)
+  if(WIN32)
+    set_source_files_properties(${sources} PROPERTIES COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+  else()
+    # HTTPS loads the system's libcurl with dlopen (src/http.cpp).
+    target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
+  endif()
+endfunction()
 
 function(rexglue_guide_attach target)
+  if(NOT COMMAND rexglue_setup_target)
+    _rexglue_guide_attach_native(${target})
+    return()
+  endif()
   set(dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   set(sources
     ${dir}/src/assets.cpp
@@ -41,6 +87,7 @@ function(rexglue_guide_attach target)
     ${dir}/src/live_storage.cpp
     ${dir}/src/mock_backend.cpp
     ${dir}/src/net.cpp
+    ${dir}/src/pad_style.cpp
     ${dir}/src/photo.cpp
     ${dir}/src/server_backend.cpp
     ${dir}/src/theme_background.cpp
@@ -50,20 +97,7 @@ function(rexglue_guide_attach target)
     ${dir}/src/xam_live.cpp
   )
   target_sources(${target} PRIVATE ${sources})
-  # src/assets.cpp includes "<asset>.inc" for each file in assets/: the bytes as
-  # a comma-separated list, generated here since #embed needs clang 19.
-  set(inc_dir ${CMAKE_BINARY_DIR}/rexglue_guide_assets)
-  file(GLOB_RECURSE asset_files CONFIGURE_DEPENDS ${dir}/assets/*)
-  foreach(asset ${asset_files})
-    file(RELATIVE_PATH rel ${dir}/assets ${asset})
-    set(inc ${inc_dir}/${rel}.inc)
-    if(NOT EXISTS ${inc} OR ${asset} IS_NEWER_THAN ${inc})
-      file(READ ${asset} hex HEX)
-      string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
-      file(WRITE ${inc} "${hex}\n")
-    endif()
-  endforeach()
-  target_include_directories(${target} PRIVATE ${inc_dir})
+  _rexglue_guide_embed_assets(${target} ${dir})
   # The Guide reads its settings with getenv, which MSVC's CRT marks deprecated
   # in favour of _dupenv_s (Windows only).
   if(WIN32)

@@ -14,6 +14,8 @@
 #include <imgui.h>
 #include <rex/result.h>
 
+#include "rexglue_guide/text_input.h"
+
 namespace rex {
 class SettingsRegistry;
 }
@@ -22,17 +24,6 @@ class IUISystem;
 }
 
 namespace rexglue_guide {
-
-// A request for text: what the Guide asks for (gamertags, passwords, messages).
-struct TextInput {
-  std::string title;
-  std::string description;
-  std::string text;  // starting text
-  bool masked = false;
-  size_t max_length = 32;  // characters
-};
-// Called exactly once, on any thread: the text, or nullopt if cancelled.
-using TextInputDone = std::function<void(std::optional<std::string>)>;
 
 struct Config {
   // Shown on the Games & Apps blade.

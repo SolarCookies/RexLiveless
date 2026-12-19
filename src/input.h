@@ -18,6 +18,10 @@ struct PadStyle {
   int face_labels[4] = {};  // SDL_GamepadButtonLabel of south, east, west, north
 };
 
+// A pad's family and the labels on its face buttons (positional, so a
+// Switch's bottom button says B), by its SDL_GamepadType (pad_style.cpp).
+PadStyle PadStyleForType(int sdl_type);
+
 // The pads together as one: buttons held (SDL_GamepadButton indices), the
 // left stick (y down) and the triggers (0..1).
 struct PadState {

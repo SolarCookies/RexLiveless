@@ -255,7 +255,7 @@ bool GuideDialog::Draw(ImGuiIO& io) {
       blurred_ = DrawBlurredGame(fg, 1.0f);
       fg->AddRectFilled(ImVec2(0, 0), display_, WithAlpha(color::kBackdrop, blurred_ ? 0.65f : 1.0f));
     }
-    keyboard_.Update(in, display_, dt);
+    keyboard_.Update(in, KeyInputFromImGui(), display_, dt);
     // The theme's picture across its top, as on the open blade.
     keyboard_.Draw(fg, textures_, display_, screen_ != Screen::kClosed,
                    [this](ImDrawList* dl, ImVec2 p0, ImVec2 p1) { DrawThemeBackground(dl, p0, p1, 0.0f, 1.0f); });
