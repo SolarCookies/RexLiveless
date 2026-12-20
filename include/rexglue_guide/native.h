@@ -212,6 +212,31 @@ bool SendCrate(uint64_t to, const std::string& description, std::vector<uint8_t>
 // more wait. `done` is called as SendCrate's is. The mock holds none. Any thread. False without StartLive.
 bool ReceiveCrates(uint32_t max, CratesReceived done);
 
+// A photo the title submits to its title server (XTS_PhotoSubmit): the title's photo record (`stats`, as the title packs
+// it) and the JPEG, kept by the server under title_id. `done` is called as SendCrate's is, with the server's id for the
+// photo (0 with the reason when it was not taken). The mock takes every photo, its ids counting from 1. Any thread.
+// False without StartLive; done is not called then.
+using PhotoSubmitted = std::function<void(bool ok, uint32_t id, const std::string& error)>;
+bool SubmitPhoto(std::vector<uint8_t> stats, std::vector<uint8_t> jpeg, PhotoSubmitted done);
+
+// A player's gamer card as the backend knows it: the player signed in, or one of their friends; none for anyone else
+// (the backend has no profile of them). Any thread.
+struct LiveGamercard {
+  uint64_t xuid = 0;
+  std::string gamertag;
+  uint32_t gamerscore = 0;
+  std::string motto;
+  bool online = false;
+  std::string status;  // presence text while online
+};
+std::optional<LiveGamercard> FindGamercard(uint64_t xuid);
+
+// A message box over everything else, as the Game Invite's: a title, a body and a column of buttons, opened by a later
+// Frame once no keyboard or other message box is up. For a title's system screen the native host has no Guide page for
+// (a gamer card, the marketplace). `done` is called once, from a later Frame (or Shutdown), with the button pressed, or
+// -1 when the player backed out. IsOpen holds while it is up. Any thread. False before Install; done is not called then.
+bool ShowMessage(std::string title, std::string body, std::vector<std::string> buttons, std::function<void(int pressed)> done);
+
 // Online play: the title's sockets and XNet (net), and its Xbox Live sessions (sessions), the same ones a recompiled
 // title gets through its imports, called directly. Peers address each other as on a console: a peer's XNADDR in a
 // session (XNKID) becomes an IN_ADDR the title sends to and hears from, and the datagrams go straight to it, or through

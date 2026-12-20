@@ -323,6 +323,10 @@ bool IsOpen() {
   return gInstalled && Get().open;
 }
 
+bool ShowMessage(std::string title, std::string body, std::vector<std::string> buttons, std::function<void(int pressed)> done) {
+  return live::ShowMessage({.title = std::move(title), .body = std::move(body), .buttons = std::move(buttons), .done = std::move(done)});
+}
+
 bool ShowKeyboard(TextInput request, TextInputDone done) {
   if (!gInstalled) {
     return false;

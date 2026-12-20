@@ -63,7 +63,8 @@ struct State {
   std::vector<AchievementRecord> achievements;
   LivePlayer player;
 
-  std::unique_ptr<http::Worker> worker;  // crate calls
+  std::unique_ptr<http::Worker> worker;  // crate and photo calls
+  std::atomic<uint32_t> mock_photos{0};  // the mock's photo ids, from 1
 
   std::set<uint64_t> invites_asked;  // the game invites (notification ids) the player was asked about this run
 };
@@ -481,6 +482,52 @@ bool ReceiveCrates(uint32_t max, CratesReceived done) {
     live::AnswerLater(state, [done = std::move(done)] { done(false, {}, 0); });
   }
   return true;
+}
+
+bool SubmitPhoto(std::vector<uint8_t> stats, std::vector<uint8_t> jpeg, PhotoSubmitted done) {
+  if (!LiveStarted()) {
+    return false;
+  }
+  live::State& state = live::Get();
+  if (!live::IsServer(state)) {
+    const uint32_t id = ++state.mock_photos;
+    live::AnswerLater(state, [done = std::move(done), id] { done(true, id, {}); });
+    return true;
+  }
+  const live::json body = {{"title_id", state.title}, {"stats", live::Hex(stats.data(), stats.size())}, {"data", live::Hex(jpeg.data(), jpeg.size())}};
+  const bool sent = live::Post(state, "/api/title_photos", body, [done](const http::Response& r) {
+    if (r.status != 200) {
+      RG_WARN("RexLiveless: a photo wasn't submitted: {}", live::ErrorOf(r));
+      return done(false, 0, live::ErrorOf(r));
+    }
+    uint32_t id = 0;
+    try {
+      id = live::json::parse(r.body).value("id", 0u);
+    } catch (...) {
+      RG_WARN("RexLiveless: the server's answer to a photo couldn't be read");
+    }
+    done(id != 0, id, id != 0 ? std::string() : "The RexLiveless server had a problem.");
+  });
+  if (!sent) {
+    live::AnswerLater(state, [done = std::move(done)] { done(false, 0, "Not signed in to RexLiveless."); });
+  }
+  return true;
+}
+
+std::optional<LiveGamercard> FindGamercard(uint64_t xuid) {
+  const LiveSnapshot s = rexglue_guide::live::Snapshot();
+  if (!s.signed_in || xuid == 0) {
+    return std::nullopt;
+  }
+  if (s.me.xuid == xuid) {
+    return LiveGamercard{.xuid = xuid, .gamertag = s.me.gamertag, .gamerscore = s.me.gamerscore, .motto = s.me.motto, .online = true};
+  }
+  for (const Friend& f : s.friends) {
+    if (f.profile.xuid == xuid) {
+      return LiveGamercard{.xuid = xuid, .gamertag = f.profile.gamertag, .gamerscore = f.profile.gamerscore, .motto = f.profile.motto, .online = f.online, .status = f.status};
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace rexglue_guide::native
