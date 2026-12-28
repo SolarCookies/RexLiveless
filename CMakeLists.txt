@@ -30,13 +30,38 @@ function(_rexglue_guide_embed_assets target dir)
   target_include_directories(${target} PRIVATE ${inc_dir})
 endfunction()
 
+# The one source HTTPS has per system (src/http_tls.h).
+if(WIN32)
+  set(_REXGLUE_GUIDE_TLS_SOURCE http_tls_windows.cpp)
+elseif(ANDROID)
+  set(_REXGLUE_GUIDE_TLS_SOURCE http_tls_android.cpp)
+elseif(NINTENDO_SWITCH)
+  set(_REXGLUE_GUIDE_TLS_SOURCE http_tls_switch.cpp)
+elseif(APPLE)
+  enable_language(OBJCXX)
+  set(_REXGLUE_GUIDE_TLS_SOURCE http_tls_apple.mm)
+else()
+  set(_REXGLUE_GUIDE_TLS_SOURCE http_tls_curl.cpp)
+endif()
+
+# What the sources need of the system, whichever way they are attached.
+function(_rexglue_guide_link_system target dir)
+  if(APPLE)
+    set_source_files_properties(${dir}/src/http_tls_apple.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(${target} PRIVATE "-framework Foundation")
+  elseif(NOT WIN32 AND NOT NINTENDO_SWITCH)
+    # HTTPS loads the system's libcurl with dlopen (src/http_tls_curl.cpp).
+    target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
+  endif()
+endfunction()
+
 # Without rexglue: the on-screen keyboard and what it draws with, the mock and
 # server backends for Live, the sockets and XNet core, the stats core, and the
 # native host that runs them (src/native_host.cpp, src/native_live.cpp,
 # src/native_net.cpp, src/native_stats.cpp).
 function(_rexglue_guide_attach_native target)
   set(dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
-  set(sources assets.cpp audio.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp live_sessions.cpp live_stats.cpp mock_backend.cpp native_host.cpp native_live.cpp native_message.cpp native_net.cpp native_stats.cpp net.cpp pad_style.cpp server_backend.cpp ui.cpp)
+  set(sources assets.cpp audio.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp live_sessions.cpp live_stats.cpp mock_backend.cpp native_host.cpp native_live.cpp native_message.cpp native_net.cpp native_stats.cpp net.cpp pad_style.cpp server_backend.cpp sockets.cpp ui.cpp ${_REXGLUE_GUIDE_TLS_SOURCE})
   list(TRANSFORM sources PREPEND ${dir}/src/)
   target_sources(${target} PRIVATE ${sources})
   _rexglue_guide_embed_assets(${target} ${dir})
@@ -44,10 +69,8 @@ function(_rexglue_guide_attach_native target)
   target_compile_definitions(${target} PRIVATE REXGLUE_GUIDE_NATIVE=1)
   if(WIN32)
     set_source_files_properties(${sources} PROPERTIES COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
-  else()
-    # HTTPS loads the system's libcurl with dlopen (src/http.cpp).
-    target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
   endif()
+  _rexglue_guide_link_system(${target} ${dir})
 endfunction()
 
 function(rexglue_guide_attach target)
@@ -79,6 +102,7 @@ function(rexglue_guide_attach target)
     ${dir}/src/guide_preferences.cpp
     ${dir}/src/guide_themes.cpp
     ${dir}/src/http.cpp
+    ${dir}/src/${_REXGLUE_GUIDE_TLS_SOURCE}
     ${dir}/src/image.cpp
     ${dir}/src/input.cpp
     ${dir}/src/key_icons.cpp
@@ -94,6 +118,7 @@ function(rexglue_guide_attach target)
     ${dir}/src/pad_style.cpp
     ${dir}/src/photo.cpp
     ${dir}/src/server_backend.cpp
+    ${dir}/src/sockets.cpp
     ${dir}/src/theme_background.cpp
     ${dir}/src/themes.cpp
     ${dir}/src/ui.cpp
@@ -106,10 +131,8 @@ function(rexglue_guide_attach target)
   # in favour of _dupenv_s (Windows only).
   if(WIN32)
     set_source_files_properties(${sources} PROPERTIES COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
-  else()
-    # HTTPS loads the system's libcurl with dlopen (src/http.cpp).
-    target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
   endif()
+  _rexglue_guide_link_system(${target} ${dir})
   target_include_directories(${target} PRIVATE ${dir}/include ${dir}/third_party)
   # The photo picker's Open dialog (file_picker.cpp).
   if(WIN32)

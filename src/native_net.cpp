@@ -108,6 +108,10 @@ namespace net {
 using rexglue_guide::net::FindSock;
 using rexglue_guide::net::t_last_error;
 
+void SetMachineId(std::string id) {
+  rexglue_guide::net::SetMachineId(std::move(id));
+}
+
 uint32_t OpenSocket(uint32_t type) {
   return rexglue_guide::net::OpenSock(type);
 }

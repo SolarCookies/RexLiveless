@@ -176,7 +176,11 @@ void OpenNext(State& state) {
       state.messages.pop_front();
     }
   }
-  if (keyboard) {
+  if (keyboard && state.host.show_keyboard) {
+    const TextInput request{keyboard->title, keyboard->description, keyboard->text, keyboard->masked, keyboard->max_length};
+    state.host.show_keyboard(request, std::move(keyboard->done));
+    state.draining = true;
+  } else if (keyboard) {
     state.keyboard.Open(std::move(*keyboard));
     state.draining = false;
   } else if (message) {

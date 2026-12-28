@@ -30,6 +30,12 @@ struct XnAddr {
 
 XnAddr LocalXnAddr();
 
+// Tells this machine from others whose host has the same name (every Steam Deck
+// is "steamdeck", most phones "localhost"), who otherwise take each other for
+// themselves: any text that is this machine's own and stays the same. Before
+// the first call that needs an address.
+void SetMachineId(std::string id);
+
 // Port offset of this instance (System Link ports + offset). Automatic slot
 // 0, 10, ... 70 so copies on one PC don't collide.
 uint16_t PortOffset();

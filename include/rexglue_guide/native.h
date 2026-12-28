@@ -81,6 +81,10 @@ struct Host {
   // The ImGui draw list it draws on, asked for each frame: the one the app draws its own screens on, for an app whose
   // screenshots or recordings take only that. Unset: ImGui's foreground list.
   std::function<ImDrawList*()> draw_list;
+  // Asks the player for a text in place of the Guide's on-screen keyboard, for a system whose own fits better (a
+  // console's). Called from Frame, once no other keyboard or message box is up: it waits for the player and calls `done`
+  // before it returns. Unset: the Guide's keyboard.
+  std::function<void(const TextInput& request, TextInputDone done)> show_keyboard;
   // The Guide's own sounds (key presses, open and close) through SDL audio. Off for an app that runs silent.
   bool sounds = true;
   // The app's log, for what RexLiveless reports (level 0 info, 1 warning, 2 error). Called from any thread. Unset:
@@ -253,6 +257,12 @@ namespace net {
 using XnAddr = std::array<uint8_t, 36>;
 using XnKid = std::array<uint8_t, 8>;
 using XnKey = std::array<uint8_t, 16>;
+
+// What tells this device from others of the same host name (every Steam Deck is "steamdeck", most phones "localhost"):
+// any text that is its own and stays the same from run to run, such as a random one the app keeps in a file. Two devices
+// that look the same drop each other's datagrams. Once, before any other call here and before StartLive; without it the
+// host name alone counts.
+void SetMachineId(std::string id);
 
 // A title socket of the console's type (1 stream, 2 datagram; VDP is UDP underneath): its handle, or 0 (LastError).
 uint32_t OpenSocket(uint32_t type);

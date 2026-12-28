@@ -19,9 +19,7 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <iphlpapi.h>
 #pragma comment(lib, "ws2_32.lib")
-#pragma comment(lib, "iphlpapi.lib")
 using native_t = SOCKET;
 constexpr native_t kBadNative = INVALID_SOCKET;
 using socklen_t = int;
@@ -29,8 +27,6 @@ using socklen_t = int;
 #include <arpa/inet.h>
 #include <cerrno>
 #include <fcntl.h>
-#include <ifaddrs.h>
-#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -71,7 +67,6 @@ inline constexpr uint32_t kWsaIoIncomplete = 996;
 // The last error of the calling thread's socket call (WSAGetLastError).
 extern thread_local uint32_t t_last_error;
 
-void EnsureWinsock();
 uint32_t NativeError();
 void CloseNative(native_t s);
 void SetNonBlocking(native_t s, bool on);

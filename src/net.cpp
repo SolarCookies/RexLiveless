@@ -26,22 +26,13 @@
 
 #include "live.h"
 #include "log.h"
+#include "sockets.h"
 
 namespace rexglue_guide::net {
 
 // ------------------------------------------------------------- platform --
 
 thread_local uint32_t t_last_error = 0;
-
-void EnsureWinsock() {
-#if defined(_WIN32)
-  static const bool started = [] {
-    WSADATA data{};
-    return WSAStartup(MAKEWORD(2, 2), &data) == 0;
-  }();
-  (void)started;
-#endif
-}
 
 uint32_t NativeError() {
 #if defined(_WIN32)
@@ -95,26 +86,27 @@ bool Readable(native_t s, int timeout_ms) {
 namespace {
 
 // The address other machines on the LAN reach us at: the interface that
-// routes to the internet (connecting a UDP socket sends nothing).
+// routes to the internet (connecting a UDP socket sends nothing). Looked for
+// until there is one, as a phone or a console may join its network later.
 uint32_t LanAddress() {
-  static uint32_t cached = [] {
-    EnsureWinsock();
-    uint32_t result = 0;
-    native_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (s == kBadNative) return result;
-    sockaddr_in probe{};
-    probe.sin_family = AF_INET;
-    probe.sin_port = htons(53);
-    inet_pton(AF_INET, "8.8.8.8", &probe.sin_addr);
-    if (connect(s, reinterpret_cast<sockaddr*>(&probe), sizeof(probe)) == 0) {
-      sockaddr_in local{};
-      socklen_t len = sizeof(local);
-      if (getsockname(s, reinterpret_cast<sockaddr*>(&local), &len) == 0) result = local.sin_addr.s_addr;
-    }
-    CloseNative(s);
-    return result;
-  }();
-  return cached;
+  static std::atomic<uint32_t> cached{0};
+  if (const uint32_t known = cached) return known;
+  EnsureSockets();
+  native_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == kBadNative) return 0;
+  uint32_t result = 0;
+  sockaddr_in probe{};
+  probe.sin_family = AF_INET;
+  probe.sin_port = htons(53);
+  inet_pton(AF_INET, "8.8.8.8", &probe.sin_addr);
+  if (connect(s, reinterpret_cast<sockaddr*>(&probe), sizeof(probe)) == 0) {
+    sockaddr_in local{};
+    socklen_t len = sizeof(local);
+    if (getsockname(s, reinterpret_cast<sockaddr*>(&local), &len) == 0) result = local.sin_addr.s_addr;
+  }
+  CloseNative(s);
+  cached = result;
+  return result;
 }
 
 struct Interfaces {
@@ -132,44 +124,12 @@ Interfaces LocalInterfaces() {
   if (!cached.addresses.empty() && std::chrono::steady_clock::now() - at < std::chrono::seconds(10)) return cached;
   at = std::chrono::steady_clock::now();
   cached = {};
-  auto add = [](uint32_t ip, uint32_t prefix) {
-    cached.addresses.push_back(ip);
+  for (const Adapter& adapter : ActiveAdapters()) {
+    const uint32_t prefix = adapter.prefix;
+    cached.addresses.push_back(adapter.address);
     cached.masks.push_back(prefix > 0 && prefix <= 32 ? htonl(prefix == 32 ? 0xFFFFFFFFu : ~(0xFFFFFFFFu >> prefix)) : 0);
-    if (prefix > 0 && prefix < 31) cached.broadcasts.push_back(htonl(ntohl(ip) | ~(0xFFFFFFFFu << (32 - prefix))));
-  };
-#if defined(_WIN32)
-  ULONG size = 15000;
-  std::vector<uint8_t> buffer(size);
-  const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-  ULONG ret = GetAdaptersAddresses(AF_INET, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
-  if (ret == ERROR_BUFFER_OVERFLOW) {
-    buffer.resize(size);
-    ret = GetAdaptersAddresses(AF_INET, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
+    if (prefix > 0 && prefix < 31) cached.broadcasts.push_back(htonl(ntohl(adapter.address) | ~(0xFFFFFFFFu << (32 - prefix))));
   }
-  if (ret == NO_ERROR) {
-    for (auto* a = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()); a; a = a->Next) {
-      if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
-      for (auto* ua = a->FirstUnicastAddress; ua; ua = ua->Next) {
-        auto* sa = reinterpret_cast<sockaddr_in*>(ua->Address.lpSockaddr);
-        if (sa && sa->sin_family == AF_INET && sa->sin_addr.s_addr) add(sa->sin_addr.s_addr, ua->OnLinkPrefixLength);
-      }
-    }
-  }
-#else
-  ifaddrs* addrs = nullptr;
-  if (getifaddrs(&addrs) == 0) {
-    for (ifaddrs* it = addrs; it; it = it->ifa_next) {
-      if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET) continue;
-      if (!(it->ifa_flags & IFF_UP) || (it->ifa_flags & IFF_LOOPBACK)) continue;
-      uint32_t prefix = 0;
-      if (it->ifa_netmask) {
-        prefix = uint32_t(__builtin_popcount(ntohl(reinterpret_cast<sockaddr_in*>(it->ifa_netmask)->sin_addr.s_addr)));
-      }
-      add(reinterpret_cast<sockaddr_in*>(it->ifa_addr)->sin_addr.s_addr, prefix);
-    }
-    freeifaddrs(addrs);
-  }
-#endif
   std::sort(cached.broadcasts.begin(), cached.broadcasts.end());
   cached.broadcasts.erase(std::unique(cached.broadcasts.begin(), cached.broadcasts.end()), cached.broadcasts.end());
   return cached;
@@ -248,18 +208,16 @@ void KeepReservation(uint16_t title_port, uint16_t port) {
 
 namespace {
 
+std::mutex g_machine_mutex;
+std::string g_machine_id;  // SetMachineId
+
+// What tells this machine from every other: the id the app gave with the
+// host's name, so a copy of the app's folder on another machine is another
+// machine; the name alone without one.
 uint64_t MachineHash() {
-  static const uint64_t hash = [] {
-    char host[256] = {};
-#if defined(_WIN32)
-    DWORD len = sizeof(host);
-    GetComputerNameA(host, &len);
-#else
-    gethostname(host, sizeof(host));
-#endif
-    return std::hash<std::string>{}(host) * 0x9E3779B97F4A7C15ULL;
-  }();
-  return hash;
+  std::lock_guard lock(g_machine_mutex);
+  static const std::string host = HostName();
+  return std::hash<std::string>{}(host + g_machine_id) * 0x9E3779B97F4A7C15ULL;
 }
 
 }  // namespace
@@ -542,13 +500,13 @@ bool ForceRelay() {
 // Hearing from a peer directly shows only that its datagrams reach us, not
 // that ours reach it (its router may drop them), so a peer on another network
 // keeps getting a relayed copy as well; the receiver drops whichever arrives
-// second.
+// second. A peer behind our own router gets one until it is heard from: a guest
+// network, or a phone not allowed on the local one, keeps the two apart.
 bool UseRelay(const Peer& peer, const Relay& relay) {
   if (!relay.ok || !peer.addr.Xuid()) return false;
   if (ForceRelay()) return true;
-  // Another network: a public address that isn't ours, and not this PC.
-  return peer.addr.ina_online && relay.public_ip && peer.addr.ina_online != relay.public_ip &&
-         !IsLocalAddress(peer.addr.ina);
+  if (!peer.addr.ina_online || !relay.public_ip || IsLocalAddress(peer.addr.ina)) return false;
+  return peer.addr.ina_online != relay.public_ip || !peer.observed_ip;
 }
 
 void PutXuid(uint8_t* out, uint64_t xuid) {
@@ -687,11 +645,13 @@ int SendDatagram(Sock& s, const uint8_t* data, uint32_t size, const TitleAddr& t
       if (const uint16_t observed = ObservedPortFor(peer, to.port)) port = observed;
     }
     const Relay relay = CurrentRelay();
-    const bool relayed = UseRelay(peer, relay);
-    if (!(relayed && ForceRelay()) &&
-        SendNative(s.fd, packet.data(), packet.size(), Native(ip, port)) < 0 && !relayed) {
+    bool relayed = UseRelay(peer, relay);
+    if (!(relayed && ForceRelay()) && SendNative(s.fd, packet.data(), packet.size(), Native(ip, port)) < 0 && !relayed) {
       t_last_error = NativeError();
-      return -1;
+      // Refused by this system itself (no way there, or an iPad's player said
+      // no to the local network): the relay still reaches the peer.
+      relayed = relay.ok && peer.addr.Xuid() && t_last_error != kWsaEWouldBlock;
+      if (!relayed) return -1;
     }
     if (relayed) SendViaRelay(s.fd, relay, peer.addr.Xuid(), to.port, s.title_port, packet.data(), packet.size());
     return int(size);
@@ -794,7 +754,7 @@ uint32_t g_next_handle = 0x0EA00004;
 }  // namespace
 
 uint32_t OpenSock(uint32_t type) {
-  EnsureWinsock();
+  EnsureSockets();
   auto s = std::make_shared<Sock>();
   s->type = int(type);
   if (type == 1) {
@@ -966,7 +926,7 @@ uint16_t PortOffset() {
   std::lock_guard lock(g_offset_mutex);
   if (g_offset_resolved) return g_offset;
   g_offset_resolved = true;
-  EnsureWinsock();
+  EnsureSockets();
   for (uint16_t slot = 0; slot < kSlotCount; ++slot) {
     const uint16_t offset = uint16_t(slot * kSlotStride);
     const native_t a = ReservePort(uint16_t(kBasePort - 1 + offset));
@@ -983,6 +943,11 @@ uint16_t PortOffset() {
   g_slots_full = true;
   RG_WARN("Rexglue Guide: every System Link port slot is taken; using offset 0");
   return g_offset;
+}
+
+void SetMachineId(std::string id) {
+  std::lock_guard lock(g_machine_mutex);
+  g_machine_id = std::move(id);
 }
 
 XnAddr LocalXnAddr() {
