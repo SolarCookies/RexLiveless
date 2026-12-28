@@ -1,6 +1,7 @@
 // Drawing the blades: the blurred game, blade stack, header and legend, sign-in.
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -20,7 +21,7 @@ void GuideDialog::Draw(ImDrawList* dl) {
   blurred_ = DrawBlurredGame(dl, a);
   // (Less over the blurred game: the blur already sets the blades apart.)
   dl->AddRectFilled(ImVec2(0, 0), display_, WithAlpha(color::kBackdrop, a * (blurred_ ? 0.65f : 1.0f)));
-  slide_ += (0.0f - slide_) * std::min(1.0f, ImGui::GetIO().DeltaTime * 14.0f);
+  slide_ += (0.0f - slide_) * std::min(1.0f, frame_dt_ * 14.0f);
   if (std::abs(slide_) < 0.002f) slide_ = 0.0f;
 
   list_.rows = BuildRows(Current());
@@ -260,7 +261,7 @@ void GuideDialog::DrawLegend(ImDrawList* dl, ImVec2 pos, float a) {
     // The app's key binds take Q / E when it has a keyboard pad (its bumper
     // keys switch then, like a pad's).
     const char* switch_label = pad_ ? "LB / RB  Switch"
-                               : Input::KeyboardPlayer() >= 0 ? "PgUp / PgDn  Switch"
+                               : host_.LettersBound() ? "PgUp / PgDn  Switch"
                                                               : "Q / E  Switch";
     Caps(dl, Semibold(), Px(14), ImVec2(x, pos.y - Px(8)), WithAlpha(color::kTextDim, a), switch_label, Px(1.2f));
   }
@@ -326,7 +327,7 @@ void GuideDialog::DrawServerWarning(ImDrawList* dl) {
   // shown over the game as well as the Guide, so it can't be mistaken for
   // the real one.
   const std::string server = backend_->unofficial_server();
-  if (server.empty()) return;
+  if (server.empty() || (screen_ == Screen::kClosed && !host_.WarnsOverGame())) return;
   const std::string text = "DEBUG: not the RexLiveless server (" + server + ")";
   const ImVec2 s = Measure(Semibold(), Px(16), text);
   const ImVec2 b0(std::floor((display_.x - s.x) * 0.5f) - Px(14), Px(10));

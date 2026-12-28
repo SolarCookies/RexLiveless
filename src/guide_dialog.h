@@ -14,14 +14,11 @@
 #include <utility>
 #include <vector>
 
-#include <rex/title.h>
-#include <rex/ui/ui_system.h>
-#include <rex/utility.h>
-#include <rex/xam/achievement_manager.h>
 #include <rexglue_guide/guide.h>
 
 #include "backend.h"
 #include "guide_common.h"
+#include "guide_host.h"
 #include "imgui.h"
 #include "input.h"
 #include "keyboard.h"
@@ -36,11 +33,34 @@ namespace rexglue_guide {
 std::vector<std::shared_ptr<const MenuDef>> AppMenus();
 std::shared_ptr<const MenuDef> FindAppMenu(std::string_view id);
 
-class GuideDialog final : public rex::ui::DialogBase {
+class GuideDialog final {
  public:
-  GuideDialog(rex::ui::IUISystem& ui, Config config);
-  ~GuideDialog() override;
-  bool Draw(ImGuiIO& io) override;
+  // `host` outlives it (guide_host.h).
+  GuideDialog(GuideHost& host, Config config);
+  ~GuideDialog();
+  GuideDialog(const GuideDialog&) = delete;
+  GuideDialog& operator=(const GuideDialog&) = delete;
+
+  // One frame of it, `dt` seconds long, on a display that size, inside the
+  // host's ImGui frame.
+  void Frame(float dt, ImVec2 display, ImDrawList* dl);
+
+  // Player 1's sign-in screen, over the game.
+  void ShowSignIn() { OpenFor(0, -1); }
+  // The Guide or its sign-in screen is up (its closing animation included).
+  bool open() const { return screen_ != Screen::kClosed; }
+  // Pop-ups: player 1 signed in, and what a backend notifies.
+  void SignedInToast();
+  void OnNotification(const Notification& n);
+
+  // The title's requests, taken by the next frame. Any thread.
+  // XShowGamerCardUI: the Guide opens on that player's gamer card.
+  void RequestGamercard(uint64_t xuid) { gamercard_request_ = xuid; }
+  // XamShowSigninUI: the sign-in screen.
+  void RequestSignIn() { signin_request_ = true; }
+  // XamShowKeyboardUI: the keyboard, once it's free.
+  void RequestKeyboard(KeyboardRequest request);
+
   // The Guide, its sign-in screen or the on-screen keyboard is up (or the
   // buttons that closed it are still held).
   bool input_held() const {
@@ -50,12 +70,6 @@ class GuideDialog final : public rex::ui::DialogBase {
  private:
   // guide.cpp -----------------------------------------------------------------
   void Startup();
-  // A player's account, made the first time it's needed. Player 1's lives in
-  // the data folder itself (as before there were players); 2-4 in player2..4
-  // below it, so each remembers its own.
-  Backend& BackendFor(int user);
-  // The player a controller is (as the title reads it), or -1.
-  int PlayerFor(int controller) const;
   // The Guide for a player, driven by their controller: the sign-in screen
   // first when they aren't signed in.
   void OpenFor(int user, int controller);
@@ -117,12 +131,9 @@ class GuideDialog final : public rex::ui::DialogBase {
   void LeaderboardsRows(std::vector<Row>& rows, Page& page);
   void LeaderboardRows(std::vector<Row>& rows, Page& page);
   std::string AchievementSummary();
-  // Achievement unlocks arrive on the game's threads.
+  // A pop-up for each achievement just unlocked.
   void WatchAchievements();
-  // Presence and unlocked achievements for the server, every few seconds.
-  void ReportTitle();
-  ImTextureID AchievementIcon(const rex::Achievement& info);
-  void UploadAchievementIcons(Backend& backend, const std::string& title_id);
+  ImTextureID AchievementIcon(uint32_t id);
   // Another player's achievement's icon from the server (*loading while it downloads).
   ImTextureID RemoteAchievementIcon(const std::string& title_id, uint32_t id, int64_t version, bool* loading);
   // The running game's leaderboards to list: its SPA's names with the
@@ -135,7 +146,6 @@ class GuideDialog final : public rex::ui::DialogBase {
   // A game's icon an admin put on the server, or 0 (none, or downloading).
   // `version`: the icon's, as a listing gave it; -1: the server's game list.
   ImTextureID GameIcon(const std::string& title_id, int64_t version = -1, bool* loading = nullptr);
-  std::string CurrentTitleId() const;
 
   // guide_preferences.cpp -----------------------------------------------------
   void PreferencesRows(std::vector<Row>& rows, Page& page);
@@ -171,7 +181,6 @@ class GuideDialog final : public rex::ui::DialogBase {
   void ChooseGridPicture(const Page& page, int index);
 
   void SignInDone(const Result& r);
-  void SignedInToast();
   void EditMotto();
   void ConfirmSignOut();
   void ChoosePhoto();
@@ -204,11 +213,9 @@ class GuideDialog final : public rex::ui::DialogBase {
   // one, else the Guide's. The app's answer can come from any thread, so it is
   // queued for the next frame.
   void OpenKeyboard(KeyboardRequest request);
-  // A title's text entry waiting (ShowTitleKeyboard): opened once the keyboard
+  // A title's text entry waiting (RequestKeyboard): opened once the keyboard
   // is free.
   void PumpTitleKeyboards();
-  // An invisible window over everything keeps the mouse from the windows under it.
-  void CaptureMouse();
   void PumpExternalKeyboard();
 
   // guide_themes.cpp ----------------------------------------------------------
@@ -315,7 +322,6 @@ class GuideDialog final : public rex::ui::DialogBase {
   void DrawBusy(ImDrawList* dl);
   void DrawToasts(ImDrawList* dl, float dt);
   void ShowToast(Toast toast);
-  void OnNotification(const Notification& n);
 
   // inline -------------------------------------------------------------------
   std::vector<Page>& Stack() { return screen_ == Screen::kSignIn ? signin_stack_ : stacks_[size_t(blade_)]; }
@@ -333,18 +339,15 @@ class GuideDialog final : public rex::ui::DialogBase {
   void DrawRing(ImDrawList* dl, ImVec2 c, float a, bool lit) { DrawRing(dl, c, a, lit ? user_ : -1, ui::Px(17), ui::Px(4.5f)); }
 
   // state --------------------------------------------------------------------
-  rex::ui::IUISystem& ui_;
+  GuideHost& host_;
   Config config_;
   ui::Textures textures_;
-  // Each player's account (players 2-4 made when their controller first
-  // opens the Guide); backend_ is the one the Guide is showing.
-  std::unique_ptr<Backend> backends_[live::kMaxUsers];
-  Backend* backend_ = nullptr;
+  Backend* backend_ = nullptr;  // the account the Guide is showing (GuideHost::Account)
   int user_ = 0;         // the player the Guide is showing
   int controller_ = -1;  // the controller driving it (NavInput::guide_from), -1: any
-  // Achievement icons by title ID (high 32 bits) and achievement ID; 0: none.
-  std::map<uint64_t, ImTextureID> achievement_icons_;
-  Input input_;
+  std::map<std::string, ImTextureID> achievement_icons_;  // "<title id>/<id>"; 0: none
+  GuideMouse mouse_;        // this frame's
+  float frame_dt_ = 0.0f;   // this frame's length
   Keyboard keyboard_;
   bool blurred_ = false;  // this frame has the live game blurred behind the Guide
 
@@ -384,8 +387,6 @@ class GuideDialog final : public rex::ui::DialogBase {
   float open_t_ = 0.0f;
   float slide_ = 0.0f;
   float time_ = 0.0f;
-  float last_report_ = -100.0f;
-  std::string achievement_icons_checked_;  // the title UploadAchievementIcons has looked at
   // Profiles' games from the server, by gamertag and by "gamertag|title id";
   // read again when a page shows them after kProfileRefresh.
   template <typename T>
@@ -407,9 +408,11 @@ class GuideDialog final : public rex::ui::DialogBase {
     float made = 0.0f, used = 0.0f;
   };
   std::map<std::string, GamerpicTexture> game_gamerpic_textures_;
-  bool was_signed_in_[live::kMaxUsers] = {};
   ImVec2 display_{};
-  std::atomic<bool> toggle_requested_{false};
+  std::atomic<uint64_t> gamercard_request_{0};  // the XUID, 0 for none
+  std::atomic<bool> signin_request_{false};
+  std::mutex title_keyboards_mutex_;
+  std::deque<KeyboardRequest> title_keyboards_;
 
   // The blades (LayoutBlades): one of the Guide's (a Blade), or an app menu's.
   struct BladeSlot {
@@ -454,18 +457,6 @@ class GuideDialog final : public rex::ui::DialogBase {
 
   std::string pending_gamertag_;
   std::string pending_password_;
-
-  // The title's achievement callback and the runtime it was registered with. The unlocks it
-  // queues outlive the Guide, as the callback can outlive it.
-  struct Unlocks {
-    std::mutex mutex;
-    std::vector<rex::xam::AchievementEvent> events;
-  };
-  rex::ScopeGuard achievement_listener_;
-  const void* achievement_runtime_ = nullptr;
-  std::shared_ptr<Unlocks> unlocks_ = std::make_shared<Unlocks>();
-  // Drops the callback: removed while its title is loaded, otherwise left (its manager is gone).
-  void DropAchievementListener();
 
   // The Guide is up for the title (a gamer card it asked for): XN_SYS_UI was
   // sent, and its end goes when the Guide closes.

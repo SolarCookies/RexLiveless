@@ -105,10 +105,10 @@ inline void HoldScroll(Page& page) {
 
 // Eases page.scroll toward `follow` (with the selection in view), or toward
 // its goal while the mouse has it, within [0, max]. Returns where it's going.
-inline float ScrollTowards(Page& page, float follow, float max) {
+inline float ScrollTowards(Page& page, float follow, float max, float dt) {
   const float target = std::clamp(page.free_scroll ? page.scroll_goal : follow, 0.0f, std::max(0.0f, max));
   if (page.free_scroll) page.scroll_goal = target;
-  page.scroll += (target - page.scroll) * std::min(1.0f, ImGui::GetIO().DeltaTime * 16.0f);
+  page.scroll += (target - page.scroll) * std::min(1.0f, dt * 16.0f);
   return target;
 }
 

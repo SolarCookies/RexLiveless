@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include "guest.h"
 #include "guide_dialog.h"
 #include "live_sessions.h"
 #include "log.h"
@@ -130,7 +129,7 @@ std::string GuideDialog::GamertagOf(uint64_t xuid) const {
 void GuideDialog::ShowTitleSignIn() {
   if (screen_ == Screen::kClosed) OpenFor(0, -1);
   if (screen_ != Screen::kSignIn) return;
-  if (!std::exchange(title_ui_, true)) guest::Broadcast(kNotifySystemUi, 1);
+  if (!std::exchange(title_ui_, true)) host_.TellSystemUi(true);
 }
 
 void GuideDialog::ShowTitleGamercard(uint64_t xuid) {
@@ -138,7 +137,7 @@ void GuideDialog::ShowTitleGamercard(uint64_t xuid) {
     // The title's request is player 1's.
     user_ = 0;
     controller_ = -1;
-    backend_ = &BackendFor(0);
+    backend_ = &host_.Account(0);
   }
   if (screen_ == Screen::kSignIn || !backend_->signed_in()) return;
   const std::string gamertag = GamertagOf(xuid);
@@ -156,7 +155,7 @@ void GuideDialog::ShowTitleGamercard(uint64_t xuid) {
   OpenGuide();
   blade_ = BladeOf(kSocialBlade);
   stacks_[size_t(blade_)] = {card};
-  if (!std::exchange(title_ui_, true)) guest::Broadcast(kNotifySystemUi, 1);
+  if (!std::exchange(title_ui_, true)) host_.TellSystemUi(true);
 }
 
 void GuideDialog::AddFriend() {
@@ -187,13 +186,13 @@ void GuideDialog::OpenNotification(const Notification& n) {
                    [this, n](int i) {
                      if (i == 1) backend_->Dismiss(n.id);
                      if (i != 0) return;
-                     std::string error;
-                     if (n.session_id.empty() || !sessions::AcceptInvite(n.session_id, n.from_xuid, &error)) {
-                       ShowMessage({"Game Invite", error.empty() ? "That game has ended." : error, {"OK"}});
-                       return;
-                     }
-                     backend_->Dismiss(n.id);
-                     Close();
+                     Busy("Joining the game...");
+                     host_.AcceptInvite(n, [this, id = n.id](const std::string& error) {
+                       busy_.reset();
+                       if (!error.empty()) return ShowMessage({"Game Invite", error, {"OK"}});
+                       backend_->Dismiss(id);
+                       Close();
+                     });
                    }});
       break;
     case NotificationKind::kCrate:

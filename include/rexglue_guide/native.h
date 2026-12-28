@@ -66,16 +66,20 @@ struct FrameInput {
   bool backspace = false, del = false, left = false, right = false;
   bool tab = false, shift = false, caps_lock = false;
   bool enter = false, escape = false;
+  bool up = false, down = false, page_up = false, page_down = false;
+  bool guide = false;  // the app's key for the Guide
 
   // The mouse, in ImGui's display coordinates; mouse_valid false when it is off the window or the app has it.
   bool mouse_valid = false;
   float mouse_x = 0.0f, mouse_y = 0.0f;
   bool mouse_down = false;  // the left button
+  bool mouse_right_down = false;
+  float mouse_wheel = 0.0f;  // turned this frame, in notches, up positive
 };
 
 struct Host {
   // Makes an RGBA8 texture the app's ImGui renderer draws (linear, clamped), or ImTextureID_Invalid; frees one. The
-  // keyboard's button icons go through it.
+  // Guide's pictures and button icons go through it.
   std::function<ImTextureID(uint32_t width, uint32_t height, const uint8_t* rgba)> create_texture;
   std::function<void(ImTextureID texture)> destroy_texture;
   // The ImGui draw list it draws on, asked for each frame: the one the app draws its own screens on, for an app whose
@@ -105,7 +109,7 @@ void Shutdown();
 // `input`. `dt` is the frame's length in seconds (an app with a recorded clock gives that one).
 void Frame(const FrameInput& input, float dt);
 
-// True while RexLiveless has the input (a keyboard is up, or one is waiting to open): the app holds its own input then,
+// True while RexLiveless has the input (the Guide, a keyboard or a message box is up, or one is waiting to open): the app holds its own input then,
 // and gives FrameInput no keyboard bound to the pad.
 bool IsOpen();
 
@@ -118,8 +122,11 @@ bool ShowKeyboard(TextInput request, TextInputDone done);
 //
 //   kMock    canned friends, its account kept in data_dir, nothing sent anywhere. Its clock is Frame's, so an app with a
 //            recorded clock sees the same friends at the same frames on every replay.
-//   kServer  a RexLiveless server: the account remembered in data_dir signs in at once; without one the on-screen
-//            keyboard asks for a gamertag and password (a gamertag nobody has makes a new account).
+//   kServer  a RexLiveless server: the account remembered in data_dir signs in at once; without one the Guide's sign-in
+//            screen opens (Create New Profile, Sign In With Existing Profile or Play Offline).
+//
+// With either, the player has the Guide: Start and Back pressed together open it and close it, or the app's key for it
+// (FrameInput::guide). Friends, messages, invites, achievements, leaderboards, the profile and signing out are there.
 //
 // Everything the server keeps is kept under title_id: the player's presence ("playing"), their achievements, sessions
 // and crates. A title that must stay apart from another version of the same game (a decompilation beside its
@@ -129,7 +136,7 @@ enum class LiveBackend { kMock, kServer };
 struct LiveOptions {
   LiveBackend backend = LiveBackend::kMock;
   std::filesystem::path data_dir;  // where the backend keeps its account
-  std::string gamertag;            // kMock: the account signed in. kServer: what the sign in keyboard starts from (UTF-8)
+  std::string gamertag;            // kMock: the account signed in (UTF-8)
   std::string server;              // kServer: "http(s)://host:port"; empty for REXLIVELESS_SERVER, else the RexLiveless server
   uint32_t title_id = 0;           // the title being played, as the server keys it
   std::string title_name;          // its name, the player's presence while they play (UTF-8)
@@ -143,9 +150,9 @@ struct LiveOptions {
 
 enum class LiveStatus {
   kOff,        // no StartLive
-  kSigningIn,  // started, not signed in yet (the keyboard may be asking)
+  kSigningIn,  // started, not signed in yet (the sign-in screen may be asking)
   kSignedIn,   // signed in (the server may still be out of reach: then it keeps trying)
-  kSignedOut,  // the player cancelled the sign in
+  kSignedOut,  // the player chose to play offline, or signed out; they can sign in later, in the Guide
 };
 
 // The player signed in: their account's xuid and gamertag (0 and empty until signed in).

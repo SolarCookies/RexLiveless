@@ -46,22 +46,29 @@ endif()
 
 # What the sources need of the system, whichever way they are attached.
 function(_rexglue_guide_link_system target dir)
-  if(APPLE)
+  if(WIN32)
+    # The photo picker's Open dialog (src/file_picker.cpp).
+    target_link_libraries(${target} PRIVATE comdlg32 ole32)
+  elseif(APPLE)
     set_source_files_properties(${dir}/src/http_tls_apple.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(${target} PRIVATE "-framework Foundation")
-  elseif(NOT WIN32 AND NOT NINTENDO_SWITCH)
+  elseif(NOT NINTENDO_SWITCH)
     # HTTPS loads the system's libcurl with dlopen (src/http_tls_curl.cpp).
     target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
   endif()
 endfunction()
 
-# Without rexglue: the on-screen keyboard and what it draws with, the mock and
-# server backends for Live, the sockets and XNet core, the stats core, and the
-# native host that runs them (src/native_host.cpp, src/native_live.cpp,
-# src/native_net.cpp, src/native_stats.cpp).
+# Without rexglue: the Guide, the mock and server backends for Live, the
+# sockets and XNet core, the stats core, and the native host that runs them
+# (src/native_*.cpp).
 function(_rexglue_guide_attach_native target)
   set(dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
-  set(sources assets.cpp audio.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp live_sessions.cpp live_stats.cpp mock_backend.cpp native_host.cpp native_live.cpp native_message.cpp native_net.cpp native_stats.cpp net.cpp pad_style.cpp server_backend.cpp sockets.cpp ui.cpp ${_REXGLUE_GUIDE_TLS_SOURCE})
+  set(sources
+    assets.cpp audio.cpp file_picker.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp pad_style.cpp photo.cpp theme_background.cpp themes.cpp ui.cpp
+    guide.cpp guide_account.cpp guide_draw.cpp guide_draw_list.cpp guide_friends.cpp guide_game_gamerpics.cpp guide_games.cpp guide_input.cpp guide_menu_rows.cpp guide_menus.cpp guide_messages.cpp guide_pages.cpp guide_popups.cpp guide_preferences.cpp guide_themes.cpp
+    live_sessions.cpp live_stats.cpp mock_backend.cpp net.cpp server_backend.cpp sockets.cpp
+    native_guide.cpp native_host.cpp native_live.cpp native_message.cpp native_net.cpp native_stats.cpp native_title.cpp
+    ${_REXGLUE_GUIDE_TLS_SOURCE})
   list(TRANSFORM sources PREPEND ${dir}/src/)
   target_sources(${target} PRIVATE ${sources})
   _rexglue_guide_embed_assets(${target} ${dir})
@@ -100,6 +107,7 @@ function(rexglue_guide_attach target)
     ${dir}/src/guide_pages.cpp
     ${dir}/src/guide_popups.cpp
     ${dir}/src/guide_preferences.cpp
+    ${dir}/src/guide_rexglue.cpp
     ${dir}/src/guide_themes.cpp
     ${dir}/src/http.cpp
     ${dir}/src/${_REXGLUE_GUIDE_TLS_SOURCE}
@@ -134,8 +142,4 @@ function(rexglue_guide_attach target)
   endif()
   _rexglue_guide_link_system(${target} ${dir})
   target_include_directories(${target} PRIVATE ${dir}/include ${dir}/third_party)
-  # The photo picker's Open dialog (file_picker.cpp).
-  if(WIN32)
-    target_link_libraries(${target} PRIVATE comdlg32 ole32)
-  endif()
 endfunction()

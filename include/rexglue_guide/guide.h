@@ -12,9 +12,13 @@
 #include <vector>
 
 #include <imgui.h>
-#include <rex/result.h>
 
 #include "rexglue_guide/text_input.h"
+
+// A native host installs the Guide through native.h instead; its app menus
+// (AddMenu) and credits (AddCredit) are these.
+#if !REXGLUE_GUIDE_NATIVE
+#include <rex/result.h>
 
 namespace rex {
 class SettingsRegistry;
@@ -22,6 +26,7 @@ class SettingsRegistry;
 namespace rex::ui {
 class IUISystem;
 }
+#endif
 
 namespace rexglue_guide {
 
@@ -79,12 +84,14 @@ struct Config {
   std::string build;
 };
 
-// Registers the Guide's settings (scope "guide") and its log category. Call from OnConfigure.
-[[nodiscard]] rex::Result<void> Configure(rex::SettingsRegistry& settings);
-
 // Adds a line to Settings > Credits. Call before or after Install; credits show
 // in the order added, followed by the Guide's own.
 void AddCredit(std::string who, std::string what);
+
+#if !REXGLUE_GUIDE_NATIVE
+
+// Registers the Guide's settings (scope "guide") and its log category. Call from OnConfigure.
+[[nodiscard]] rex::Result<void> Configure(rex::SettingsRegistry& settings);
 
 // Adds the Guide's fonts to the UI system's atlas (IUISystem::GetFonts). Call from OnInit, before Install.
 void ConfigureFonts(ImFontAtlas* atlas);
@@ -125,6 +132,8 @@ bool StorageDownloadToMemory(uint32_t user, uint32_t server_path, uint32_t size,
                              uint32_t results_size, uint32_t results, uint32_t overlapped, uint32_t* result);
 bool StorageEnumerate(uint32_t user, uint32_t server_path, uint32_t start, uint32_t max, uint32_t results_size,
                       uint32_t results, uint32_t overlapped, uint32_t* result);
+
+#endif  // !REXGLUE_GUIDE_NATIVE
 
 // App menus -------------------------------------------------------------------
 //

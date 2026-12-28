@@ -2,8 +2,8 @@
 // has them, the player's achievements reported, and the title's crates sent and collected through the server's crate
 // API (the recompiled Guide carries them over the title server instead, XTS).
 //
-// A server account comes from data_dir when one is remembered. Otherwise the on-screen keyboard asks for a gamertag,
-// then a password: the backend signs in with them, and a gamertag nobody has yet becomes a new account.
+// A server account comes from data_dir when one is remembered. Otherwise the Guide's sign-in screen opens
+// (native_guide.h): the player makes an account, signs in to one, or closes it to play offline.
 
 #include "native_live.h"
 
@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -28,6 +29,7 @@
 #include "live.h"
 #include "live_sessions.h"
 #include "log.h"
+#include "native_guide.h"
 #include "rexglue_guide/native.h"
 
 namespace rexglue_guide::native {
@@ -40,9 +42,6 @@ using json = nlohmann::json;
 
 // Seconds signed in without the server's first answer (unreachable, say) before the friends are given as they are.
 constexpr double kFriendsWait = 10.0;
-constexpr const char* kSignInTitle = "Sign in to RexLiveless";
-constexpr size_t kGamertagLength = 15;
-constexpr size_t kPasswordLength = 64;
 
 struct State {
   std::unique_ptr<Backend> backend;
@@ -54,7 +53,7 @@ struct State {
   std::atomic<LiveStatus> status{LiveStatus::kOff};
   double clock = 0.0;
   double signed_in_at = -1.0;
-  std::string gamertag;  // the sign in keyboard's
+  bool signing_in = false;  // with the account remembered (or the mock's), its answer not here yet
 
   // Filled from any thread, emptied by Update.
   std::mutex mutex;
@@ -136,64 +135,32 @@ bool Post(State& state, const std::string& path, const json& body, http::Worker:
   return true;
 }
 
-void AskGamertag(State& state, const std::string& note);
-
-// Signs in with what the keyboard was given; a gamertag nobody has becomes a new account. A failure asks again.
-void SignInWith(State& state, const std::string& gamertag, const std::string& password) {
-  RG_INFO("RexLiveless: signing in as {}", gamertag);
-  state.backend->SignIn(gamertag, password, [&state, gamertag, password](const Result& login) {
-    if (login.ok) {
-      RG_INFO("RexLiveless: signed in as {}", gamertag);
-      return;
-    }
-    state.backend->CreateAccount(gamertag, password, 0, [&state, gamertag, login](const Result& created) {
-      if (created.ok) {
-        RG_INFO("RexLiveless: made the account {}", gamertag);
-        return;
-      }
-      // The gamertag is someone's (the server answers so when it is taken): the password was wrong.
-      const bool taken = created.error.find("taken") != std::string::npos;
-      AskGamertag(state, taken ? login.error : created.error);
-    });
-  });
+// The answer to a sign in with the account remembered: the player is told, or asked on the sign-in screen.
+void RememberedSignIn(const Result& result) {
+  Get().signing_in = false;
+  if (result.ok) {
+    guide::SignedInToast();
+    return;
+  }
+  RG_WARN("RexLiveless: the remembered account didn't sign in: {}", result.error);
+  guide::ShowSignIn();
 }
 
-void AskPassword(State& state) {
-  TextInput request;
-  request.title = kSignInTitle;
-  request.description = "The password of " + state.gamertag + ". For a new account, the password it gets (at least 6 characters).";
-  request.masked = true;
-  request.max_length = kPasswordLength;
-  ShowKeyboard(std::move(request), [&state](std::optional<std::string> password) {
-    if (!password) {
-      AskGamertag(state, {});
-      return;
+// The status from what the backend and the Guide say. Signed out by the server, the player is asked to sign in again;
+// signed out in the Guide, they chose to be, as when they leave the sign-in screen without an account.
+void FollowSignIn(State& state) {
+  if (state.backend->signed_in()) {
+    if (state.status != LiveStatus::kSignedIn) {
+      RG_INFO("RexLiveless: signed in as {}", state.backend->me().gamertag);
     }
-    SignInWith(state, state.gamertag, *password);
-  });
-}
-
-// The sign in keyboard: the gamertag first, with why the last try failed.
-void AskGamertag(State& state, const std::string& note) {
-  state.status = LiveStatus::kSigningIn;
-  TextInput request;
-  request.title = kSignInTitle;
-  request.description = note.empty() ? "Your RexLiveless gamertag. One nobody has yet makes a new account." : note;
-  request.text = state.gamertag;
-  request.max_length = kGamertagLength;
-  ShowKeyboard(std::move(request), [&state](std::optional<std::string> gamertag) {
-    if (!gamertag) {
-      RG_INFO("RexLiveless: the sign in was cancelled");
-      state.status = LiveStatus::kSignedOut;
-      return;
-    }
-    state.gamertag = *gamertag;
-    if (const std::string problem = ValidateGamertag(state.gamertag); !problem.empty()) {
-      AskGamertag(state, problem);
-      return;
-    }
-    AskPassword(state);
-  });
+    state.status = LiveStatus::kSignedIn;
+  } else if (state.status == LiveStatus::kSignedIn && !guide::IsUp()) {
+    state.status = LiveStatus::kSigningIn;
+    guide::ShowSignIn();
+  } else if (state.status == LiveStatus::kSignedIn || (state.status == LiveStatus::kSigningIn && !state.signing_in && !guide::IsUp())) {
+    RG_INFO("RexLiveless: the player isn't signed in: they play offline");
+    state.status = LiveStatus::kSignedOut;
+  }
 }
 
 std::vector<LiveFriend> FriendsOf(const Backend& backend) {
@@ -212,11 +179,27 @@ bool FriendsReady(const State& state) {
 
 }  // namespace
 
-// The player's answer to a game invite (PromptInvites). Join Game fetches the invited session and keeps it as the
-// accepted invite (sessions::StoreAcceptedInvite, which waits on the server, so off the drawing thread); once it is
-// kept the invite is dropped and the app told (LiveOptions::invite_accepted), as the Guide closes and tells the title.
-// A session that cannot be joined says why, the invite left as it is. Decline drops the invite; backed out of, it is
-// only marked read.
+// sessions::StoreAcceptedInvite waits on the server, so it runs off the drawing thread.
+void JoinInvite(const std::string& session, uint64_t inviter, std::function<void(const std::string& error)> done) {
+  std::thread([session, inviter, done = std::move(done)] {
+    std::string error;
+    const bool ok = !session.empty() && rexglue_guide::sessions::StoreAcceptedInvite(session, inviter, &error);
+    AnswerLater(Get(), [ok, error, done] {
+      if (!ok) {
+        done(error.empty() ? "That game has ended." : error);
+        return;
+      }
+      RG_INFO("RexLiveless: a game invite was accepted");
+      if (const State& state = Get(); state.options.invite_accepted) {
+        state.options.invite_accepted();
+      }
+      done({});
+    });
+  }).detach();
+}
+
+// The player's answer to a game invite (PromptInvites). Join Game drops it once its session can be joined; one that
+// can't says why, the invite left as it is. Decline drops the invite; backed out of, it is only marked read.
 void AnswerInvite(uint64_t id, const std::string& session, uint64_t inviter, int pressed) {
   State& state = Get();
   if (!state.backend) {
@@ -230,31 +213,22 @@ void AnswerInvite(uint64_t id, const std::string& session, uint64_t inviter, int
     state.backend->MarkRead(id);
     return;
   }
-  std::thread([id, session, inviter] {
-    std::string error;
-    const bool ok = !session.empty() && rexglue_guide::sessions::StoreAcceptedInvite(session, inviter, &error);
-    State& state = Get();
-    std::lock_guard lock(state.mutex);
-    state.answers.push_back([id, ok, error] {
-      State& state = Get();
-      if (!ok) {
-        ShowMessage({.title = "Game Invite", .body = error.empty() ? "That game has ended." : error, .buttons = {"OK"}});
-        return;
-      }
-      if (state.backend) {
-        state.backend->Dismiss(id);
-      }
-      RG_INFO("RexLiveless: a game invite was accepted");
-      if (state.options.invite_accepted) {
-        state.options.invite_accepted();
-      }
-    });
-  }).detach();
+  JoinInvite(session, inviter, [id](const std::string& error) {
+    if (!error.empty()) {
+      ShowMessage({.title = "Game Invite", .body = error, .buttons = {"OK"}});
+    } else if (Backend* const backend = Get().backend.get()) {
+      backend->Dismiss(id);
+    }
+  });
 }
 
 // Each game invite the server holds for the player, asked about once, with the Guide's message (guide_friends.cpp
-// OpenNotification): "<who> invited you to their garden.", Join Game or Decline.
+// OpenNotification): "<who> invited you to their garden.", Join Game or Decline. While the Guide is up its own pop-up
+// and Notifications page show them, and one still unread is asked about once it closes.
 void PromptInvites(State& state) {
+  if (guide::HoldsInput()) {
+    return;
+  }
   for (const Notification& n : state.backend->notifications()) {
     if (n.kind != NotificationKind::kInvite || !n.unread || !state.invites_asked.insert(n.id).second) {
       continue;
@@ -287,19 +261,14 @@ void Update(float dt) {
     answer();
   }
 
+  FollowSignIn(state);
   const bool signed_in = state.backend->signed_in();
-  if (signed_in) {
-    state.status = LiveStatus::kSignedIn;
-  } else if (state.status == LiveStatus::kSignedIn) {
-    // Signed out by the server (the remembered account is no longer valid): asked again.
-    state.signed_in_at = -1.0;
-    AskGamertag(state, "Please sign in again.");
-  }
   {
     std::lock_guard lock(state.mutex);
     state.player = signed_in ? LivePlayer{state.backend->me().xuid, state.backend->me().gamertag} : LivePlayer{};
   }
   if (!signed_in) {
+    state.signed_in_at = -1.0;
     return;
   }
   if (state.signed_in_at < 0.0) {
@@ -342,6 +311,7 @@ void Stop() {
   for (std::function<void()>& answer : answers) {
     answer();
   }
+  guide::Stop();
   // Crate calls still on their way are dropped with the worker: their done is never called.
   state.worker.reset();
   {
@@ -364,30 +334,40 @@ void StartLive(LiveOptions options) {
   state.options = std::move(options);
   state.clock = 0.0;
   state.signed_in_at = -1.0;
-  state.gamertag = state.options.gamertag;
+  state.signing_in = false;
   state.status = LiveStatus::kSigningIn;
   state.title_id = state.options.title_id;
-  std::lock_guard backend_lock(state.backend_mutex);
-  if (live::IsServer(state)) {
-    state.backend = CreateServerBackend(state.options.data_dir, state.options.server);
-    state.worker = std::make_unique<http::Worker>();
-    state.backend->SetTitle(state.title, state.options.title_name);
-    RG_INFO("RexLiveless: Live through {} as title {}", state.backend->server_name(), state.title);
-    if (state.backend->remembered_gamertag().empty()) {
-      live::AskGamertag(state, {});
-    } else {
-      state.backend->SignInRemembered([](const Result& r) {
-        if (!r.ok) {
-          RG_WARN("RexLiveless: the remembered account didn't sign in: {}", r.error);
-        }
-      });
+  const bool server = live::IsServer(state);
+  {
+    std::lock_guard lock(state.backend_mutex);
+    state.backend = server ? CreateServerBackend(state.options.data_dir, state.options.server) : CreateMockBackend(state.options.data_dir);
+  }
+  state.backend->SetTitle(state.title, state.options.title_name);
+  // An invite is asked about with a message box (PromptInvites), so it pops up only while the Guide is in its way.
+  state.backend->on_notification = [](const Notification& n) {
+    if (n.kind != NotificationKind::kInvite || guide::HoldsInput()) {
+      guide::Notify(n);
     }
+  };
+  Config config = live::GuideConfig();
+  config.title_name = state.options.title_name;
+  config.data_dir = state.options.data_dir;
+  guide::Start(std::move(config), *state.backend);
+
+  if (!server) {
+    // The mock takes any password; its account is remembered in data_dir.
+    state.signing_in = true;
+    state.backend->SignIn(state.options.gamertag, "native", live::RememberedSignIn);
     return;
   }
-  // The mock takes any password; its account is remembered in data_dir.
-  state.backend = CreateMockBackend(state.options.data_dir);
-  state.backend->SetTitle(state.title, state.options.title_name);
-  state.backend->SignIn(state.options.gamertag, "native", [](const Result&) {});
+  state.worker = std::make_unique<http::Worker>();
+  RG_INFO("RexLiveless: Live through {} as title {}", state.backend->server_name(), state.title);
+  if (state.backend->remembered_gamertag().empty()) {
+    guide::ShowSignIn();
+    return;
+  }
+  state.signing_in = true;
+  state.backend->SignInRemembered(live::RememberedSignIn);
 }
 
 bool LiveStarted() {
@@ -415,12 +395,16 @@ bool ReadFriends(FriendsDone done) {
 }
 
 void ReportAchievements(const std::vector<LiveAchievement>& unlocked) {
+  constexpr int64_t kJustUnlocked = 60;  // seconds: older ones are the title's whole list, with no pop-ups
   if (!LiveStarted()) {
     return;
   }
   live::State& state = live::Get();
   std::lock_guard lock(state.mutex);
   for (const LiveAchievement& a : unlocked) {
+    if (std::time(nullptr) - a.unlocked < kJustUnlocked) {
+      guide::Unlocked(a.id);
+    }
     const auto known = std::find_if(state.achievements.begin(), state.achievements.end(), [&](const AchievementRecord& r) { return r.id == a.id; });
     if (known == state.achievements.end()) {
       state.achievements.push_back({.id = a.id, .gamerscore = a.gamerscore, .label = a.label, .unlocked = a.unlocked});

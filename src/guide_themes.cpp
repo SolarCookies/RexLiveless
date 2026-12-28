@@ -1,6 +1,7 @@
 // Themes: picking one, and the Theme Designer (trusted players and admins).
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <iterator>
 #include <cstdio>
@@ -146,7 +147,7 @@ void GuideDialog::DrawThemeGallery(ImDrawList* dl, ImVec2 pos, ImVec2 end, Page&
   float follow = page.scroll;
   if (sel_row < follow) follow = float(sel_row);
   if (sel_row >= follow + visible) follow = float(sel_row - visible + 1);
-  const float target = ScrollTowards(page, follow, float(rows) - fit);
+  const float target = ScrollTowards(page, follow, float(rows) - fit, frame_dt_);
   if (page.free_scroll) page.selected = KeepInGrid(page.selected, count, kGalleryColumns, target, fit);
 
   dl->PushClipRect(ImVec2(pos.x - Px(8), pos.y - Px(8)), ImVec2(end.x, end.y), true);
@@ -236,28 +237,27 @@ void GuideDialog::HandleGalleryInput(const NavInput& in, Page& page) {
   if (in.up && sel >= kGalleryColumns) sel -= kGalleryColumns;
   if (in.down && sel + kGalleryColumns < count) sel += kGalleryColumns;
   if (in.left || in.right || in.up || in.down) page.free_scroll = false;
-  const ImGuiIO& io = ImGui::GetIO();
-  if (io.MouseWheel != 0.0f) {
+  if (mouse_.wheel != 0.0f) {
     HoldScroll(page);
-    page.scroll_goal -= io.MouseWheel;  // a row a notch
+    page.scroll_goal -= mouse_.wheel;  // a row a notch
   }
   if (sel != page.selected) audio::Play(Sound::kMove);
   page.selected = sel;
   bool use = in.accept;
   for (size_t i = 0; i < gallery_cells_.size(); ++i) {
-    if (!ImGui::IsMouseHoveringRect(gallery_cells_[i].first, gallery_cells_[i].second, false)) continue;
-    if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) {
+    if (!mouse_.Over(gallery_cells_[i].first, gallery_cells_[i].second)) continue;
+    if (mouse_.Moved()) {
       HoldScroll(page);
       page.selected = int(i);
     }
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (mouse_.clicked) {
       HoldScroll(page);
       page.selected = int(i);
       use = true;
     }
   }
-  const bool sort_clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-                            ImGui::IsMouseHoveringRect(sort_hit_.first, sort_hit_.second, false);
+  const bool sort_clicked = mouse_.clicked &&
+                            mouse_.Over(sort_hit_.first, sort_hit_.second);
   if (in.x || sort_clicked) {
     theme_sort_ = ThemeSort((int(theme_sort_) + 1) % int(ThemeSort::kCount));
     page.selected = 0;
@@ -270,7 +270,7 @@ void GuideDialog::HandleGalleryInput(const NavInput& in, Page& page) {
   } else if (use && page.selected < count) {
     audio::Play(Sound::kSelect);
     SelectTheme(gallery_[page.selected]);
-  } else if (in.back || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+  } else if (in.back || mouse_.right_clicked) {
     Pop();
   }
 }
@@ -290,8 +290,8 @@ void GuideDialog::SelectTheme(const themes::Theme& theme) {
 }
 
 void GuideDialog::FollowSelectedTheme() {
-  for (auto& b : backends_) {
-    if (b) b->SetThemeInUse(theme_.server_id);
+  for (int user = 0; user < live::kMaxUsers; ++user) {
+    if (Backend* b = host_.MadeAccount(user)) b->SetThemeInUse(theme_.server_id);
   }
   if (!theme_.server_id || !backend_->themes_ready()) return;
   for (const ServerTheme& t : backend_->themes()) {
@@ -435,8 +435,10 @@ void GuideDialog::ThemeDesignerRows(std::vector<Row>& rows, Page&) {
                     changed();
                   }});
   const bool has_image = d.image == ThemeDraft::Image::kNew || (d.image == ThemeDraft::Image::kKept && t.has_image);
-  rows.push_back({.label = "Background Picture", .detail = has_image ? "Change" : "None",
-                  .activate = [this] { ChooseThemeImage(); }});
+  if (file_picker::Available()) {
+    rows.push_back({.label = "Background Picture", .detail = has_image ? "Change" : "None",
+                    .activate = [this] { ChooseThemeImage(); }});
+  }
   if (has_image) {
     rows.push_back({.label = "Remove Background Picture", .activate = [this] {
                       draft_->image = ThemeDraft::Image::kRemoved;

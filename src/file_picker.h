@@ -9,6 +9,10 @@
 
 namespace rexglue_guide::file_picker {
 
+// Whether this system has one at all: a phone, a tablet or a console doesn't,
+// and the Guide leaves out what would open it.
+bool Available();
+
 // Called on the picker's own thread: the chosen file, or nullopt with `error`
 // empty when cancelled and set when there's no picker to show.
 using Done = std::function<void(std::optional<std::filesystem::path> file, std::string error)>;
