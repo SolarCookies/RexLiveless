@@ -185,6 +185,12 @@ class GuideDialog final {
   void EndOtherDevices();
   Callback DeviceEnded(const std::string& where, std::function<bool(const SignedInDevice&)> ended);
 
+  // guide_delete_account.cpp --------------------------------------------------
+  void DeleteAccountRow(std::vector<Row>& rows);
+  void AskToDeleteAccount();
+  void KeepAccount(int64_t requested);
+  void RequestDeletion(bool ask);
+
   // guide_account.cpp ---------------------------------------------------------
   void SignInHomeRows(std::vector<Row>& rows, Page& page);
   void StartCreate();
@@ -438,6 +444,7 @@ class GuideDialog final {
   std::map<std::string, Fetched<std::vector<PlayedGame>>> player_games_;
   std::map<std::string, Fetched<PlayedGameDetail>> player_game_;
   std::map<std::string, Fetched<std::vector<SignedInDevice>>> devices_;  // by gamertag
+  std::map<std::string, Fetched<std::optional<int64_t>>> deletion_requested_;  // by gamertag; unset until the server has said
   std::map<std::string, ImTextureID> game_icons_;  // "<title id>_<version>"; 0: unreadable
   std::map<std::string, Fetched<std::vector<std::string>>> game_gamerpic_ids_;  // by title id
   // Game gamerpic textures by "xgp:<title id>/<id>": the most recently drawn

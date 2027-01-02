@@ -284,6 +284,9 @@ class ServerBackend final : public Backend {
     worker_.Post(endpoint_, "DELETE", "/api/account/devices?keep=current", "", token_, [done](const http::Response& r) { done(r.status == 200 ? Result{} : Result{false, ErrorOf(r)}); });
   }
 
+  void DeletionRequested(std::function<void(const Result&, int64_t requested)> done) override { Deletion("GET", std::move(done)); }
+  void RequestDeletion(bool ask, std::function<void(const Result&, int64_t requested)> done) override { Deletion(ask ? "POST" : "DELETE", std::move(done)); }
+
   const std::vector<Friend>& friends() const override { return friends_; }
   const std::vector<FriendRequest>& friend_requests() const override { return requests_; }
 
@@ -923,6 +926,19 @@ class ServerBackend final : public Backend {
   }
 
   // Whether the server has Discord, and whether this account is linked. A server from before Discord answers 404.
+  void Deletion(const char* method, std::function<void(const Result&, int64_t requested)> done) {
+    worker_.Post(endpoint_, method, "/api/account/deletion", "", token_, [done = std::move(done)](const http::Response& r) {
+      if (r.status != 200) return done({false, ErrorOf(r)}, 0);
+      int64_t requested = 0;
+      try {
+        requested = json::parse(r.body).at("requested").get<int64_t>();
+      } catch (...) {
+        return done({false, kBadAnswer}, 0);
+      }
+      done({}, requested);
+    });
+  }
+
   void AskDiscord() {
     constexpr double kAskAgain = 60.0;  // it may have been linked on another device
     constexpr double kAskOldServerAgain = 600.0;

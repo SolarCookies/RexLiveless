@@ -74,6 +74,7 @@ void GuideDialog::GamercardRows(std::vector<Row>& rows, Page& page) {
       if (*discord.linked) rows.push_back({.label = "Unlink Discord", .activate = [this] { UnlinkDiscord(); }});
       else rows.push_back({.label = "Link Discord", .glyph = Glyph::kChat, .activate = [this] { LinkDiscord(); }});
     }
+    DeleteAccountRow(rows);
   } else if (!FindFriend(page.arg)) {
     // Someone the title showed (XShowGamerCardUI) who isn't a friend.
     rows.push_back({.label = "Send Friend Request", .activate = [this, gt = page.arg] {

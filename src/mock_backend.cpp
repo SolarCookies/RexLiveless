@@ -185,6 +185,16 @@ class MockBackend final : public Backend {
     });
   }
 
+  void DeletionRequested(std::function<void(const Result&, int64_t requested)> done) override {
+    Later(0.5, [this, done] { done({}, deletion_requested_); });
+  }
+  void RequestDeletion(bool ask, std::function<void(const Result&, int64_t requested)> done) override {
+    Later(0.5, [this, ask, done] {
+      deletion_requested_ = ask ? int64_t(std::time(nullptr)) : 0;
+      done({}, deletion_requested_);
+    });
+  }
+
   const std::vector<Friend>& friends() const override { return friends_; }
   const std::vector<FriendRequest>& friend_requests() const override { return requests_; }
 
@@ -422,6 +432,7 @@ class MockBackend final : public Backend {
   std::vector<Notification> notifications_;
   std::vector<Message> messages_;
   std::vector<SignedInDevice> devices_;
+  int64_t deletion_requested_ = 0;
   std::vector<ServerTheme> themes_;
   uint64_t next_message_ = 100;
   std::vector<Pending> pending_;

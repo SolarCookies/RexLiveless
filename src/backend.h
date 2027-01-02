@@ -229,6 +229,12 @@ class Backend {
   virtual void EndDevice(int64_t id, Callback done) = 0;
   virtual void EndOtherDevices(Callback done) = 0;
 
+  // When the player asked for the account to be deleted (unix seconds), 0 when they haven't. An admin deletes it. An older
+  // server answers with an error.
+  virtual void DeletionRequested(std::function<void(const Result&, int64_t requested)> done) = 0;
+  // Asks for it, or takes it back.
+  virtual void RequestDeletion(bool ask, std::function<void(const Result&, int64_t requested)> done) = 0;
+
   // Social
   virtual const std::vector<Friend>& friends() const = 0;
   virtual const std::vector<FriendRequest>& friend_requests() const = 0;
