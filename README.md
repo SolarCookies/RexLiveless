@@ -20,7 +20,7 @@ profile and real friends per controller without any changes to rexglue.
 Put the repository in your project, e.g. as a submodule:
 
 ```sh
-git submodule add https://github.com/masterspike52/RexLiveless.git thirdparty/rexglue_guide
+git submodule add https://github.com/SolarCookies/RexLiveless.git thirdparty/rexglue_guide
 ```
 
 ## 2. CMake

@@ -65,7 +65,7 @@ function(_rexglue_guide_attach_native target)
   set(dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   set(sources
     assets.cpp audio.cpp file_picker.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp pad_style.cpp photo.cpp theme_background.cpp themes.cpp ui.cpp
-    guide.cpp guide_account.cpp guide_draw.cpp guide_draw_list.cpp guide_friends.cpp guide_game_gamerpics.cpp guide_games.cpp guide_input.cpp guide_menu_rows.cpp guide_menus.cpp guide_messages.cpp guide_pages.cpp guide_popups.cpp guide_preferences.cpp guide_themes.cpp
+    guide.cpp guide_account.cpp guide_draw.cpp guide_draw_list.cpp guide_friends.cpp guide_game_gamerpics.cpp guide_games.cpp guide_glass.cpp guide_input.cpp guide_menu_rows.cpp guide_menus.cpp guide_messages.cpp guide_pages.cpp guide_popups.cpp guide_preferences.cpp guide_themes.cpp
     live_sessions.cpp live_stats.cpp mock_backend.cpp net.cpp server_backend.cpp sockets.cpp
     native_guide.cpp native_host.cpp native_live.cpp native_message.cpp native_net.cpp native_stats.cpp native_title.cpp
     ${_REXGLUE_GUIDE_TLS_SOURCE})
@@ -78,6 +78,14 @@ function(_rexglue_guide_attach_native target)
     set_source_files_properties(${sources} PROPERTIES COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
   endif()
   _rexglue_guide_link_system(${target} ${dir})
+endfunction()
+
+# The Guide's panels are glass when the game attaches RexGlass too, before or after the Guide.
+function(_rexglue_guide_use_glass target)
+  get_property(glass TARGET ${target} PROPERTY REXGLASS_ATTACHED)
+  if(glass)
+    target_compile_definitions(${target} PRIVATE REXGLUE_GUIDE_WITH_GLASS=1)
+  endif()
 endfunction()
 
 function(rexglue_guide_attach target)
@@ -100,6 +108,7 @@ function(rexglue_guide_attach target)
     ${dir}/src/guide_friends.cpp
     ${dir}/src/guide_game_gamerpics.cpp
     ${dir}/src/guide_games.cpp
+    ${dir}/src/guide_glass.cpp
     ${dir}/src/guide_input.cpp
     ${dir}/src/guide_menus.cpp
     ${dir}/src/guide_menu_rows.cpp
@@ -142,4 +151,6 @@ function(rexglue_guide_attach target)
   endif()
   _rexglue_guide_link_system(${target} ${dir})
   target_include_directories(${target} PRIVATE ${dir}/include ${dir}/third_party)
+  # Checked once every module is attached; a deferred call reads its arguments when it runs, so the name goes in now.
+  cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL _rexglue_guide_use_glass [[${target}]])")
 endfunction()
