@@ -56,7 +56,7 @@ void GuideDialog::DrawList(ImDrawList* dl, ListView& v, std::vector<Page>& stack
   v.scroll_bar = {};  // (a grid or gallery page has none)
   // Pictures download only once the page stops moving (a list scrolled
   // through would want each row's on the way); until then, what's here.
-  if (ImGui::GetIO().MouseWheel != 0.0f) last_wheel_ = time_;
+  if (mouse_.wheel != 0.0f) last_wheel_ = time_;
   allow_downloads_ = true;
   const float slide_x = slide * Px(60);
   const float ca = a * (1.0f - std::min(1.0f, std::abs(slide)) * 0.9f);
@@ -128,7 +128,7 @@ void GuideDialog::DrawList(ImDrawList* dl, ListView& v, std::vector<Page>& stack
   float follow = page.scroll;
   if (sel_top < follow) follow = sel_top;
   if (sel_top + sel_h > follow + view) follow = sel_top + sel_h - view;
-  const float target = ScrollTowards(page, follow, total - view);
+  const float target = ScrollTowards(page, follow, total - view, frame_dt_);
   allow_downloads_ = !v.dragging_scroll && time_ - last_wheel_ > 0.25f && std::abs(target - page.scroll) < Px(4);
   if (page.free_scroll && !heights.empty() && (sel_top < target - 1.0f || sel_top + sel_h > target + view + 1.0f)) {
     // Scrolled off by the mouse: the selection moves to the nearest row on
@@ -168,7 +168,7 @@ void GuideDialog::DrawList(ImDrawList* dl, ListView& v, std::vector<Page>& stack
     const ImVec2 t0(l1.x - bar_w, y), t1(l1.x, l1.y);
     v.scroll_bar = {.hit0 = ImVec2(t0.x - Px(14), t0.y), .hit1 = ImVec2(t1.x + Px(6), t1.y), .top = y,
                    .bottom = l1.y, .knob_y = bar_y, .knob_h = bar_h, .max = total - view, .shown = true};
-    const bool hot = v.dragging_scroll || ImGui::IsMouseHoveringRect(v.scroll_bar.hit0, v.scroll_bar.hit1, false);
+    const bool hot = v.dragging_scroll || mouse_.Over(v.scroll_bar.hit0, v.scroll_bar.hit1);
     dl->AddRectFilled(t0, t1, WithAlpha(IM_COL32(0, 0, 0, 40), ca), bar_w * 0.5f);
     dl->AddRectFilled(ImVec2(t0.x, bar_y), ImVec2(t1.x, bar_y + bar_h),
                       WithAlpha(hot ? color::kGreenLight : color::kTextDim, ca * (hot ? 1.0f : 0.7f)), bar_w * 0.5f);
@@ -426,7 +426,7 @@ void GuideDialog::DrawGamerpicGrid(ImDrawList* dl, ImVec2 pos, float bottom, Pag
   float follow = page.scroll;
   if (sel_row < follow) follow = float(sel_row);
   if (sel_row >= follow + visible) follow = float(sel_row - visible + 1);
-  const float target = ScrollTowards(page, follow, float(rows) - fit);
+  const float target = ScrollTowards(page, follow, float(rows) - fit, frame_dt_);
   allow_downloads_ = time_ - last_wheel_ > 0.25f && std::abs(target - page.scroll) < 0.05f;
   if (page.free_scroll) page.selected = KeepInGrid(page.selected, count, kCols, target, fit);
   for (int i = 0; i < count; ++i) {

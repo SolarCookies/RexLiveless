@@ -16,7 +16,8 @@ struct State {
   bool tried = false;
   bool ready = false;
   bool owns_subsystem = false;
-  bool enabled = true;
+  bool allowed = true;  // SetAllowed
+  bool enabled = true;  // SetEnabled
   SDL_AudioStream* ui = nullptr;
   SDL_AudioStream* notify = nullptr;
   std::array<Clip, size_t(assets::Sound::kCount)> clips{};
@@ -60,7 +61,7 @@ bool EnsureReady() {
 }  // namespace
 
 void Play(assets::Sound sound) {
-  if (!g_state.enabled || !EnsureReady()) return;
+  if (!g_state.allowed || !g_state.enabled || !EnsureReady()) return;
   const Clip& clip = g_state.clips[size_t(sound)];
   if (!clip.data) return;
   SDL_AudioStream* stream =
@@ -71,6 +72,10 @@ void Play(assets::Sound sound) {
 
 void SetEnabled(bool enabled) {
   g_state.enabled = enabled;
+}
+
+void SetAllowed(bool allowed) {
+  g_state.allowed = allowed;
 }
 
 void Shutdown() {

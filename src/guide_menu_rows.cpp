@@ -165,14 +165,13 @@ void GuideDialog::InnerInput(NavInput& in, const Row& row, InnerState& state) {
 }
 
 GuideDialog::InnerMouse GuideDialog::InnerMouseInput(ListView& v, Page& page) {
-  const ImGuiIO& io = ImGui::GetIO();
-  const bool moved = io.MouseDelta.x != 0 || io.MouseDelta.y != 0;
-  const bool clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+  const bool moved = mouse_.Moved();
+  const bool clicked = mouse_.clicked;
   InnerMouse result;
   // Last drawn on top: a thing's arrows before the thing, the thing before its list.
   for (auto it = v.inner_hits.rbegin(); it != v.inner_hits.rend(); ++it) {
     const InnerHit& hit = *it;
-    if (hit.row >= int(v.rows.size()) || !ImGui::IsMouseHoveringRect(hit.p0, hit.p1, false)) continue;
+    if (hit.row >= int(v.rows.size()) || !mouse_.Over(hit.p0, hit.p1)) continue;
     const Row& row = v.rows[size_t(hit.row)];
     InnerState& state = page.inner[row.key];
     if (hit.kind == InnerHit::Kind::kButton) {
@@ -190,9 +189,9 @@ GuideDialog::InnerMouse GuideDialog::InnerMouseInput(ListView& v, Page& page) {
     if (!row.lists) continue;
     const RowLists& lists = *row.lists;
     if (hit.kind == InnerHit::Kind::kList) {
-      if (io.MouseWheel != 0.0f) {
+      if (mouse_.wheel != 0.0f) {
         state.free_scroll[hit.column] = true;
-        state.scroll[hit.column] -= io.MouseWheel * Px(kItemHeight * 2.0f);
+        state.scroll[hit.column] -= mouse_.wheel * Px(kItemHeight * 2.0f);
         result.wheel = true;
       }
       continue;
@@ -244,7 +243,7 @@ void GuideDialog::DrawInnerRow(ImDrawList* dl, ListView& v, Page& page, int inde
     if (p1.x > p0.x && p1.y > p0.y) v.inner_hits.push_back({kind, p0, p1, index, column, item});
   };
   const auto hovering = [&](ImVec2 p0, ImVec2 p1) {
-    return ImGui::IsMouseHoveringRect(ImVec2(std::max(p0.x, clip0.x), std::max(p0.y, clip0.y)), ImVec2(std::min(p1.x, clip1.x), std::min(p1.y, clip1.y)), false);
+    return mouse_.Over(ImVec2(std::max(p0.x, clip0.x), std::max(p0.y, clip0.y)), ImVec2(std::min(p1.x, clip1.x), std::min(p1.y, clip1.y)));
   };
 
   if (!row.bar.empty()) {
@@ -266,7 +265,7 @@ void GuideDialog::DrawInnerRow(ImDrawList* dl, ListView& v, Page& page, int inde
   const RowLists& lists = *row.lists;
   const float gap = Px(12);
   const float column_w = std::floor((r1.x - r0.x - gap) * 0.5f);
-  const float dt = ImGui::GetIO().DeltaTime;
+  const float dt = frame_dt_;
   for (int c = 0; c < 2; ++c) {
     const auto& items = lists.items[c];
     const int n = int(items.size());
@@ -296,7 +295,7 @@ void GuideDialog::DrawInnerRow(ImDrawList* dl, ListView& v, Page& page, int inde
       if (y > a1.y) break;
       const RowLists::Item& item = items[size_t(k)];
       const ImVec2 p0(x0 + Px(6), y + Px(2)), p1(x1 - Px(bar ? 16 : 6), y + ih - Px(2));
-      const bool hovered = ImGui::IsMouseHoveringRect(ImVec2(p0.x, std::max(p0.y, lclip0.y)), ImVec2(p1.x, std::min(p1.y, lclip1.y)), false);
+      const bool hovered = mouse_.Over(ImVec2(p0.x, std::max(p0.y, lclip0.y)), ImVec2(p1.x, std::min(p1.y, lclip1.y)));
       const bool lit = active && sel == k;
       if (lit) {
         Lit(dl, p0, p1, a);

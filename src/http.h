@@ -1,7 +1,7 @@
 #pragma once
 // Minimal blocking HTTP/1.1 client and a worker thread that runs requests off
-// the game's threads. https:// goes through WinHTTP on Windows and the
-// system's libcurl (loaded at runtime) elsewhere; http:// uses plain sockets.
+// the game's threads. https:// goes through what the system has for it
+// (http_tls.h); http:// uses plain sockets.
 
 #include <condition_variable>
 #include <cstdint>

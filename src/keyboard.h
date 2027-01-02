@@ -28,15 +28,33 @@ struct KeyboardRequest {
   std::function<void(std::optional<std::string>)> done;
 };
 
+// One frame of the physical keyboard and the mouse, as the keyboard reads them. The Guide fills it from ImGui
+// (KeyInputFromImGui); a native host from the app's own input, so a recorded run types the same text on every replay.
+struct KeyInput {
+  std::u16string typed;  // characters typed this frame
+  // Pressed this frame, held keys repeating as a text box's do.
+  bool backspace = false, del = false, left = false, right = false;
+  // Pressed this frame, without repeats.
+  bool tab = false, caps_lock = false, enter = false, escape = false;
+  bool shift = false;  // held
+  // The mouse: where it is (when valid), how far it moved since the frame before, and its left button.
+  bool mouse_valid = false;
+  ImVec2 mouse_pos, mouse_delta;
+  bool mouse_down = false, mouse_clicked = false, mouse_released = false;
+};
+
+// This frame's KeyInput from the current ImGui context, as an ImGui text box reads it; also asks the platform for
+// typed characters (WantTextInput), which SDL only sends while some text box wants them.
+KeyInput KeyInputFromImGui();
+
 class Keyboard {
  public:
   void Open(KeyboardRequest request);
   bool active() const { return active_; }
   // Cancels it (the Guide is going away).
   void Cancel();
-  // Once a frame while active, before Draw: the pad from `in`, the keyboard
-  // and mouse from ImGui.
-  void Update(const NavInput& in, ImVec2 display, float dt);
+  // Once a frame while active, before Draw: the pad from `in`, the keyboard and mouse from `keys`.
+  void Update(const NavInput& in, const KeyInput& keys, ImVec2 display, float dt);
   // In the theme's colours. `dim`: darken what's behind it (the Guide, when
   // the keyboard is over that). `header`, when set, draws over the top part's
   // colour [min, max] (the theme's picture), under its text.
@@ -82,8 +100,8 @@ class Keyboard {
   std::u16string Shown() const { return request_.masked ? std::u16string(text_.size(), u'*') : text_; }
 
   void PollPad(const NavInput& in, float dt);
-  void PollKeys(ImGuiIO& io);
-  void PollPointer(ImGuiIO& io);
+  void PollKeys(const KeyInput& keys);
+  void PollPointer(const KeyInput& keys);
 
   Prompt PromptFor(Action action) const;
   Prompt SelectPrompt() const;
@@ -107,6 +125,7 @@ class Keyboard {
   float opened_for_ = 0.0f;
   bool cancel_clicked_ = false;  // Back in the legend, from the last draw
   std::pair<ImVec2, ImVec2> back_hit_{};
+  KeyInput keys_;  // the last frame's, for drawing a key held down
 
   bool pad_device_ = false;  // icons for the pad (else keyboard and mouse)
   PadStyle style_;

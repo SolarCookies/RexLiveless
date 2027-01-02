@@ -135,7 +135,7 @@ void GuideDialog::SocialRows(std::vector<Row>& rows, Page&) {
 void GuideDialog::GamesRows(std::vector<Row>& rows, Page&) {
   rows.push_back({.label = "Achievements",
                   .detail = AchievementSummary(),
-                  .lazy_icon = [this](bool* loading) { return GameIcon(CurrentTitleId(), -1, loading); },
+                  .lazy_icon = [this](bool* loading) { return GameIcon(host_.TitleId(), -1, loading); },
                   .glyph = Glyph::kTrophy,
                   .activate = [this] { Push({PageKind::kAchievements, config_.title_name}); }});
   rows.push_back(NeedSignIn({.label = "Leaderboards",
@@ -176,8 +176,10 @@ void GuideDialog::SystemRows(std::vector<Row>& rows, Page&) {
                   .sub = backend_->server_name(),
                   .detail = backend_->connected() ? "Connected" : "Offline",
                   .icon = textures_.Icon(assets::Icon::kSystem)});
-  rows.push_back({.label = "Config", .icon = textures_.Icon(assets::Icon::kPreferences),
-                  .activate = [this] { Push({PageKind::kConfig, "Config", ""}); }});
+  if (host_.HasSettings()) {
+    rows.push_back({.label = "Config", .icon = textures_.Icon(assets::Icon::kPreferences),
+                    .activate = [this] { Push({PageKind::kConfig, "Config", ""}); }});
+  }
   rows.push_back({.label = "Guide Version", .detail = "1.0"});
 }
 

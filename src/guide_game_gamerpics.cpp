@@ -54,7 +54,7 @@ void GuideDialog::GamerpicGamesRows(std::vector<Row>& rows, Page& page) {
                .activate = [this, g] { Push({PageKind::kGamerpicGame, g.name, g.title_id}); }};
   };
   const std::string needle = Lower(filter);
-  const std::string playing = Lower(CurrentTitleId());
+  const std::string playing = Lower(host_.TitleId());
   if (needle.empty()) {
     // The game being played first, then the 360's own default gamerpics: the
     // dashboard's, and the community ones it offered too.

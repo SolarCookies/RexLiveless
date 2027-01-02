@@ -5,7 +5,13 @@
 #include <thread>
 #include <utility>
 
-#if defined(_WIN32)
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+#if defined(__SWITCH__) || defined(__ANDROID__) || (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+#define REXGLUE_GUIDE_NO_FILE_PICKER 1
+#elif defined(_WIN32)
 #include <windows.h>
 #include <commdlg.h>
 #include <objbase.h>
@@ -15,6 +21,19 @@
 #endif
 
 namespace rexglue_guide::file_picker {
+
+#if REXGLUE_GUIDE_NO_FILE_PICKER
+
+bool Available() {
+  return false;
+}
+
+void ChoosePicture(Done done) {
+  done(std::nullopt, "There's no file picker here.");
+}
+
+#else
+
 namespace {
 
 #if defined(_WIN32)
@@ -69,6 +88,10 @@ void Run(const Done& done) {
 
 }  // namespace
 
+bool Available() {
+  return true;
+}
+
 void ChoosePicture(Done done) {
 #if defined(_WIN32)
   // Picked now: the game's window is the one in front while the Guide is up.
@@ -78,5 +101,7 @@ void ChoosePicture(Done done) {
   std::thread([done = std::move(done)] { Run(done); }).detach();
 #endif
 }
+
+#endif  // !REXGLUE_GUIDE_NO_FILE_PICKER
 
 }  // namespace rexglue_guide::file_picker

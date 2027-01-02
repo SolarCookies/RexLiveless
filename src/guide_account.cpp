@@ -121,6 +121,7 @@ void GuideDialog::ChangeGamerpicRows(std::vector<Row>& rows, Page& page) {
   rows.push_back({.label = "Gamerpic Database", .sub = "From xboxgamer.pics", .activate = [this] {
                     WithProfile([this] { Push({PageKind::kGamerpicGames, "Gamerpic Database", ""}); });
                   }});
+  if (!file_picker::Available()) return;
   rows.push_back({.label = "Upload Custom", .detail = "256 x 256", .activate = [this] {
                     WithProfile([this] {
                       ChoosePhoto();
@@ -169,7 +170,7 @@ void GuideDialog::SignInDone(const Result& r) {
   }
   // One account per player: the title would see the same XUID twice.
   for (int user = 0; user < live::kMaxUsers; ++user) {
-    const Backend* other = backends_[user].get();
+    const Backend* other = host_.MadeAccount(user);
     if (user == user_ || !other || !other->signed_in() || other->me().xuid != backend_->me().xuid) continue;
     const std::string gamertag = backend_->me().gamertag;
     backend_->SignOut();

@@ -1,29 +1,18 @@
-// Achievements, leaderboards and what the Guide reports about the title.
+// Achievements, leaderboards and the games a player has played.
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
+#include <cfloat>
 #include <cstdlib>
 #include <cmath>
-#include <ctime>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <span>
 #include <map>
-#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/util/xdbf_utils.h>
-#include <rex/ui/overlay/achievement_icon_cache.h>
-
 #include "guide_dialog.h"
 #include "image.h"
-#include "live_sessions.h"
 #include "live_stats.h"
 
 namespace rexglue_guide {
@@ -32,30 +21,24 @@ using namespace ui;
 using assets::Sound;
 
 void GuideDialog::AchievementsRows(std::vector<Row>& rows, Page&) {
-  auto* kernel = REX_KERNEL_STATE();
-  if (!kernel) {
+  if (host_.TitleId().empty()) {
     rows.push_back({.label = "Achievements load with the game", .disabled = true});
     return;
   }
-  auto& manager = kernel->achievements();
-  auto list = manager.ListAchievements();
-  std::stable_sort(list.begin(), list.end(), [&](const auto& a, const auto& b) {
-    return manager.IsUnlocked(a.id) > manager.IsUnlocked(b.id);
-  });
-  for (const auto& a : list) {
-    const bool unlocked = manager.IsUnlocked(a.id);
+  std::vector<TitleAchievement> list = host_.Achievements();
+  std::stable_sort(list.begin(), list.end(), [](const TitleAchievement& a, const TitleAchievement& b) { return a.unlocked > b.unlocked; });
+  for (const TitleAchievement& a : list) {
     rows.push_back({.label = a.label,
-                    .sub = unlocked || a.unachieved_description.empty() ? a.description
-                                                                       : a.unachieved_description,
+                    .sub = a.unlocked || a.locked_description.empty() ? a.description : a.locked_description,
                     .detail = std::to_string(a.gamerscore) + " G",
-                    .icon = AchievementIcon(a),
-                    .icon_dim = !unlocked});
+                    .icon = AchievementIcon(a.id),
+                    .icon_dim = !a.unlocked});
   }
   if (rows.empty()) rows.push_back({.label = "This game has no achievements", .disabled = true});
 }
 
 std::vector<std::pair<uint32_t, std::string>> GuideDialog::ListedLeaderboards() {
-  const TitleInfo* t = backend_->title(CurrentTitleId());
+  const TitleInfo* t = backend_->title(host_.TitleId());
   auto hidden = [t](uint32_t id) {
     return t && std::find(t->hidden_boards.begin(), t->hidden_boards.end(), id) != t->hidden_boards.end();
   };
@@ -81,14 +64,6 @@ void GuideDialog::LeaderboardsRows(std::vector<Row>& rows, Page&) {
                     }});
   }
   if (rows.empty()) rows.push_back({.label = "This game has no leaderboards", .disabled = true});
-}
-
-std::string GuideDialog::CurrentTitleId() const {
-  auto* kernel = REX_KERNEL_STATE();
-  if (!kernel) return "";
-  char title_id[9];
-  std::snprintf(title_id, sizeof(title_id), "%08X", kernel->title_id());
-  return title_id;
 }
 
 ImTextureID GuideDialog::GameIcon(const std::string& title_id, int64_t version, bool* loading) {
@@ -188,10 +163,10 @@ void GuideDialog::PlayerGameRows(std::vector<Row>& rows, Page& page) {
   }
   // The game running here has its achievements' pictures and descriptions;
   // others have only what the server keeps.
-  const bool running = title_id == CurrentTitleId();
-  std::map<uint32_t, rex::system::AchievementInfo> local;
-  if (auto* kernel = running ? REX_KERNEL_STATE() : nullptr) {
-    for (const auto& a : kernel->achievements().ListAchievements()) local[a.id] = a;
+  const bool running = title_id == host_.TitleId();
+  std::map<uint32_t, TitleAchievement> local;
+  if (running) {
+    for (TitleAchievement& a : host_.Achievements()) local[a.id] = std::move(a);
   }
   for (const BoardPlace& b : f.value.boards) {
     Row row{.label = b.name,
@@ -204,7 +179,7 @@ void GuideDialog::PlayerGameRows(std::vector<Row>& rows, Page& page) {
   for (const AchievementRecord& a : f.value.achievements) {
     Row row{.label = a.label, .sub = "Unlocked " + TimeAgo(a.unlocked), .detail = std::to_string(a.gamerscore) + " G"};
     if (auto it = local.find(a.id); it != local.end()) {
-      row.icon = AchievementIcon(it->second);
+      row.icon = AchievementIcon(a.id);
       if (!it->second.description.empty()) row.sub = it->second.description;
     } else if (a.icon) {
       // From the server (an admin's Guide gave it the game's icons).
@@ -255,146 +230,31 @@ void GuideDialog::LeaderboardRows(std::vector<Row>& rows, Page& page) {
 }
 
 std::string GuideDialog::AchievementSummary() {
-  auto* kernel = REX_KERNEL_STATE();
-  if (!kernel) return "";
-  auto& manager = kernel->achievements();
   int total = 0, unlocked = 0;
-  for (const auto& a : manager.ListAchievements()) {
+  for (const TitleAchievement& a : host_.Achievements()) {
     ++total;
-    unlocked += manager.IsUnlocked(a.id);
+    unlocked += a.unlocked;
   }
   return total ? std::to_string(unlocked) + " of " + std::to_string(total) : "";
 }
 
 void GuideDialog::WatchAchievements() {
-  if (achievement_listener_) {
-    std::vector<rex::system::AchievementEvent> events;
-    {
-      std::lock_guard lock(unlock_mutex_);
-      events.swap(unlocks_);
-    }
-    for (const auto& e : events) {
-      Toast t;
-      t.icon = AchievementIcon(e.achievement);
-      if (!t.icon) t.glyph = Glyph::kTrophy;
-      t.line1 = "Achievement unlocked";
-      t.line2 = std::to_string(e.achievement.gamerscore) + "G - " + e.achievement.label;
-      ShowToast(std::move(t));
-    }
-    return;
+  for (const TitleAchievement& a : host_.TakeUnlocks()) {
+    Toast t;
+    t.icon = AchievementIcon(a.id);
+    if (!t.icon) t.glyph = Glyph::kTrophy;
+    t.line1 = "Achievement unlocked";
+    t.line2 = std::to_string(a.gamerscore) + "G - " + a.label;
+    ShowToast(std::move(t));
   }
-  auto* kernel = REX_KERNEL_STATE();
-  if (!kernel) return;
-  achievement_listener_ = kernel->achievements().RegisterUnlockCallback(
-      [this](const rex::system::AchievementEvent& e) {
-        std::lock_guard lock(unlock_mutex_);
-        unlocks_.push_back(e);
-      });
 }
 
-void GuideDialog::ReportTitle() {
-  if (time_ - last_report_ < 5.0f) return;
-  last_report_ = time_;
-  auto* kernel = REX_KERNEL_STATE();
-  if (!kernel) return;
-  char title_id[9];
-  std::snprintf(title_id, sizeof(title_id), "%08X", kernel->title_id());
-  // Every player is playing; achievements are player 1's (the runtime's
-  // profile).
-  for (auto& b : backends_) {
-    if (b) b->SetTitle(title_id, config_.title_name);
-  }
-  Backend* player1 = backends_[0].get();
-  if (!player1->signed_in() || !player1->connected()) return;
-  sessions::RefreshFriendSessions();
-  auto& manager = kernel->achievements();
-  // The game's name, achievement totals and named leaderboards, for profiles
-  // and the server's list of games (sent once a session).
-  uint32_t achievements_total = 0, gamerscore_total = 0;
-  for (const auto& a : manager.ListAchievements()) {
-    ++achievements_total;
-    gamerscore_total += a.gamerscore;
-  }
-  std::map<uint32_t, std::string> boards;
-  for (const auto& b : stats::Leaderboards()) boards[b.id] = b.name;
-  player1->ReportTitleInfo(title_id, config_.title_name, achievements_total, gamerscore_total, boards);
-  UploadAchievementIcons(*player1, title_id);
-  std::vector<AchievementRecord> unlocked;
-  for (const auto& a : manager.ListAchievements()) {
-    if (!manager.IsUnlocked(a.id)) continue;
-    // FILETIME (100 ns since 1601) to unix seconds.
-    const uint64_t ft = manager.GetUnlockTime(a.id);
-    const int64_t unix_time = ft ? int64_t(ft / 10000000ULL) - 11644473600LL : int64_t(std::time(nullptr));
-    unlocked.push_back({a.id, a.gamerscore, a.label, unix_time});
-  }
-  player1->ReportAchievements(title_id, unlocked);
-}
-
-ImTextureID GuideDialog::AchievementIcon(const rex::system::AchievementInfo& info) {
-  if (!icon_cache_) {
-    auto* kernel = REX_KERNEL_STATE();
-    rex::Runtime* runtime = kernel ? kernel->emulator() : nullptr;
-    if (!runtime || !config_.immediate_drawer) return 0;
-    icon_cache_ = std::make_unique<rex::ui::AchievementIconCache>(config_.immediate_drawer, runtime);
-  }
-  return reinterpret_cast<ImTextureID>(icon_cache_->GetIcon(info));
-}
-
-namespace {
-
-// An achievement's icon file where the runtime looks for it
-// (rex::ui::AchievementIconCache): its own metadata path, icons/<image id>.png
-// in the metadata, then the title's XDBF image. Empty if none.
-std::string AchievementIconFile(rex::system::KernelState* kernel, const rex::system::AchievementInfo& info) {
-  rex::Runtime* runtime = kernel->emulator();
-  auto metadata = [runtime](const std::filesystem::path& relative) -> std::string {
-    if (!runtime || relative.empty()) return {};
-    if (const auto path = runtime->FindMetadataPath(relative)) {
-      if (std::ifstream file(*path, std::ios::binary); file) {
-        return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-      }
-    }
-    if (const auto embedded = runtime->FindEmbeddedMetadata(relative)) {
-      return std::string(reinterpret_cast<const char*>(embedded->bytes.data()), embedded->bytes.size());
-    }
-    return {};
-  };
-  std::string file = metadata(info.icon_path);
-  if (file.empty() && info.image_id) file = metadata(std::filesystem::path("icons") / (std::to_string(info.image_id) + ".png"));
-  if (file.empty() && info.image_id) {
-    const auto xdbf = kernel->title_xdbf();
-    if (xdbf.is_valid()) {
-      if (const auto block = xdbf.GetEntry(rex::system::util::XdbfSection::kImage, info.image_id)) {
-        file.assign(reinterpret_cast<const char*>(block.buffer), block.size);
-      }
-    }
-  }
-  return file;
-}
-
-}  // namespace
-
-// An admin's Guide gives the server the running game's achievement icons it
-// hasn't got, so profiles show them to anyone (once a session).
-void GuideDialog::UploadAchievementIcons(Backend& backend, const std::string& title_id) {
-  if (!backend.is_admin() || achievement_icons_checked_ == title_id) return;
-  achievement_icons_checked_ = title_id;
-  backend.AchievementIconIds(title_id, [this, &backend, title_id](const Result& r, std::vector<uint32_t> have) {
-    auto* kernel = REX_KERNEL_STATE();
-    if (!r.ok || !kernel) {
-      achievement_icons_checked_.clear();  // again on a later report
-      return;
-    }
-    int sent = 0;
-    for (const auto& a : kernel->achievements().ListAchievements()) {
-      if (std::find(have.begin(), have.end(), a.id) != have.end()) continue;
-      std::string file = AchievementIconFile(kernel, a);
-      if (file.empty()) continue;
-      backend.UploadAchievementIcon(title_id, a.id, std::move(file), nullptr);
-      ++sent;
-    }
-    if (sent) REXLOG_INFO("Rexglue Guide: uploading {} achievement icon(s) for {}", sent, title_id);
-  });
+ImTextureID GuideDialog::AchievementIcon(uint32_t id) {
+  const std::string key = host_.TitleId() + "/" + std::to_string(id);
+  if (auto it = achievement_icons_.find(key); it != achievement_icons_.end()) return it->second;
+  const std::string file = host_.AchievementIcon(id);
+  const ImTextureID icon = file.empty() ? ImTextureID(0) : textures_.Picture("achievement:" + key, std::span(reinterpret_cast<const uint8_t*>(file.data()), file.size()));
+  return achievement_icons_[key] = icon;
 }
 
 // Another player's achievement in a game the server has its icon for.

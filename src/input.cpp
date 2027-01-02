@@ -11,7 +11,7 @@
 #include <chrono>
 #include <mutex>
 
-#include <rex/ui/windowed_app_context.h>
+#include <rex/ui/ui_system.h>
 
 #include <rexglue_guide/guide.h>
 
@@ -106,29 +106,13 @@ SDL_Gamepad* ActivePad() {
   return active;
 }
 
-// What kind of pad it is: its family, and the labels on its face buttons
-// (positional, so a Switch's bottom button says B).
+// What kind of pad it is (PadStyleForType), and a Steam Deck's own controls
+// or Steam's virtual pad on one.
 PadStyle StyleOf(SDL_Gamepad* pad) {
-  PadStyle style;
-  const SDL_GamepadType type = SDL_GetGamepadType(pad);
-  style.type = int(type);
-  switch (type) {
-    case SDL_GAMEPAD_TYPE_PS3:
-    case SDL_GAMEPAD_TYPE_PS4:
-    case SDL_GAMEPAD_TYPE_PS5: style.family = PadFamily::kPlayStation; break;
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: style.family = PadFamily::kSwitch; break;
-    default: style.family = PadFamily::kXbox; break;
-  }
-  // Steam Deck controls, or Steam's virtual pad on one.
+  PadStyle style = PadStyleForType(int(SDL_GetGamepadType(pad)));
   if (SDL_GetGamepadVendor(pad) == 0x28DE && (SDL_GetGamepadProduct(pad) == 0x1205 || SDL_getenv("SteamDeck"))) {
     style.family = PadFamily::kSteamDeck;
   }
-  const SDL_GamepadButton faces[4] = {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST,
-                                      SDL_GAMEPAD_BUTTON_NORTH};
-  for (int i = 0; i < 4; ++i) style.face_labels[i] = int(SDL_GetGamepadButtonLabelForType(type, faces[i]));
   return style;
 }
 
@@ -153,15 +137,14 @@ Input::Pad Input::Sample() {
 // the pad as last read there, with the next read queued (one at a time); a
 // frame late at most.
 Input::Pad Input::SdlPad() const {
-  if (!ui_ || ui_->IsInUIThread()) return Sample();
+  if (!ui_ || ui_->IsUIThread()) return Sample();
   if (!sampled_->queued.exchange(true)) {
-    const bool posted = ui_->CallInUIThread([sampled = sampled_] {
+    ui_->PostTask([sampled = sampled_] {
       const Pad p = Sample();
       std::lock_guard lock(sampled->mutex);
       sampled->pad = p;
       sampled->queued = false;
     });
-    if (!posted) sampled_->queued = false;
   }
   std::lock_guard lock(sampled_->mutex);
   return sampled_->pad;

@@ -278,7 +278,8 @@ class Backend {
 };
 
 std::unique_ptr<Backend> CreateMockBackend(std::filesystem::path data_dir);
-std::unique_ptr<Backend> CreateServerBackend(std::filesystem::path data_dir);
+// server_url: "http(s)://host:port"; empty for REXLIVELESS_SERVER, else the RexLiveless server.
+std::unique_ptr<Backend> CreateServerBackend(std::filesystem::path data_dir, std::string server_url = {});
 
 // Gamertag rules from the 360: 1-15 characters, letters, digits and single
 // spaces, starting with a letter. Returns an error message, or empty if valid.

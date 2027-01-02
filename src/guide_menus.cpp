@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -51,7 +52,7 @@ std::string Shown(std::string_view label) {
 Row LookRow(std::string_view label, const Menu::Look& look) {
   Row row{.label = Shown(label), .sub = look.sub, .detail = look.detail};
   if (look.icon) {
-    row.lazy_icon = [icon = look.icon](bool* loading) { return reinterpret_cast<ImTextureID>(icon(loading)); };
+    row.lazy_icon = look.icon;
   }
   row.icon_dim = look.icon_dim;
   row.disabled = look.disabled;
@@ -394,7 +395,7 @@ Menu::ListsAction Menu::Lists(std::string_view label, const ListsDef& def) {
   for (int side = 0; side < 2; ++side) {
     for (const Item& item : side ? def.right : def.left) {
       RowLists::Item shown{item.id, item.label, item.sub};
-      if (item.icon) shown.icon = [icon = item.icon](bool* loading) { return reinterpret_cast<ImTextureID>(icon(loading)); };
+      if (item.icon) shown.icon = item.icon;
       if (item.page) openers[item.id] = s.Opener(id + kMenuItem + item.id, item.label);
       lists->items[side].push_back(std::move(shown));
     }
@@ -435,10 +436,10 @@ void Menu::Text(std::string_view text, Tone tone) {
   s.rows->push_back(std::move(row));
 }
 
-void Menu::Image(rex::ui::ImmediateTexture* texture, float aspect, float max_height) {
+void Menu::Image(ImTextureID texture, float aspect, float max_height) {
   State& s = *state_;
   if (!s.Here()) return;
-  s.rows->push_back({.picture = reinterpret_cast<ImTextureID>(texture),
+  s.rows->push_back({.picture = texture,
                      .picture_aspect = aspect > 0.0f ? aspect : 1.0f,
                      .picture_height = max_height});
 }
@@ -614,7 +615,6 @@ void GuideDialog::DrawMenuWindows(ImDrawList* dl, const NavInput& in, float dt) 
   };
   std::vector<Placed> placed;
   int hovered = -1, pad = -1;
-  const ImGuiIO& io = ImGui::GetIO();
   for (size_t i = 0; i < windows_.size(); ++i) {
     MenuWindowState& w = windows_[i];
     const auto menu = FindAppMenu(w.id);
@@ -631,7 +631,7 @@ void GuideDialog::DrawMenuWindows(ImDrawList* dl, const NavInput& in, float dt) 
     p0.y = std::floor(std::clamp(p0.y, 0.0f, std::max(0.0f, display_.y - size.y)));
     placed.push_back({menu, p0, ImVec2(p0.x + size.x, p0.y + size.y)});
     if (w.closing) continue;
-    if (ImGui::IsMouseHoveringRect(placed.back().p0, placed.back().p1, false)) hovered = int(i);
+    if (mouse_.Over(placed.back().p0, placed.back().p1)) hovered = int(i);
     if (def.hold_input) pad = int(i);
   }
   window_holds_input_ = pad >= 0;
@@ -691,10 +691,10 @@ void GuideDialog::DrawMenuWindows(ImDrawList* dl, const NavInput& in, float dt) 
       // The mouse: the title bar's buttons and dragging, then the rows.
       const bool mouse = int(i) == hovered;
       const auto over = [&](ImVec2 c) {
-        return ImGui::IsMouseHoveringRect(ImVec2(c.x - Px(20), c.y - Px(20)), ImVec2(c.x + Px(20), c.y + Px(20)), false);
+        return mouse_.Over(ImVec2(c.x - Px(20), c.y - Px(20)), ImVec2(c.x + Px(20), c.y + Px(20)));
       };
       bool used = false;
-      if (mouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+      if (mouse && mouse_.clicked) {
         if (over(close_c)) {
           w.closing = true;
           audio::Play(Sound::kClose);
@@ -702,15 +702,15 @@ void GuideDialog::DrawMenuWindows(ImDrawList* dl, const NavInput& in, float dt) 
         } else if (can_back && over(back_c)) {
           pop();
           used = true;
-        } else if (layout.movable && ImGui::IsMouseHoveringRect(title0, title1, false)) {
+        } else if (layout.movable && mouse_.Over(title0, title1)) {
           w.dragging = true;
           used = true;
         }
       }
-      if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) w.dragging = false;
+      if (!mouse_.down) w.dragging = false;
       if (w.dragging) {
-        w.moved.x += io.MouseDelta.x;
-        w.moved.y += io.MouseDelta.y;
+        w.moved.x += mouse_.delta.x;
+        w.moved.y += mouse_.delta.y;
         used = true;
       }
       if (!used && !w.stack.empty()) {
@@ -750,7 +750,7 @@ void GuideDialog::DrawMenuWindows(ImDrawList* dl, const NavInput& in, float dt) 
     // Close (x) and back (<), lit under the mouse.
     const bool mouse_here = int(i) == hovered;
     auto lit = [&](ImVec2 c) {
-      return mouse_here && ImGui::IsMouseHoveringRect(ImVec2(c.x - Px(20), c.y - Px(20)), ImVec2(c.x + Px(20), c.y + Px(20)), false);
+      return mouse_here && mouse_.Over(ImVec2(c.x - Px(20), c.y - Px(20)), ImVec2(c.x + Px(20), c.y + Px(20)));
     };
     const float k = Px(8);
     if (lit(close_c)) dl->AddCircleFilled(close_c, Px(18), WithAlpha(color::kGreen, a), 24);

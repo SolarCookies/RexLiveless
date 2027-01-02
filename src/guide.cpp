@@ -1,62 +1,24 @@
-// The Guide: install, the dialog's frame, opening and closing, page stacks.
+// The Guide: the dialog's frame, opening and closing, page stacks. What puts it
+// in a program is guide_rexglue.cpp or, natively, native_guide.cpp.
 
 #include <rexglue_guide/guide.h>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
-#include <climits>
-#include <deque>
-#include <cstdlib>
-#include <filesystem>
-#include <functional>
 #include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/rex_app.h>
-#include <rex/system/kernel_state.h>
-#include <rex/ui/imgui_drawer.h>
-#include <rex/ui/keybinds.h>
-#include <rex/ui/overlay/achievement_icon_cache.h>
-
 #include "audio.h"
 #include "guide_dialog.h"
 #include "imgui.h"
-#include "imgui_internal.h"
 #include "live.h"
 
 namespace rexglue_guide {
 
 using namespace ui;
 using assets::Sound;
-
-namespace {
-
-// The XUID of the gamer card a title asked for (XShowGamerCardUI), until the
-// Guide opens on it; 0 for none.
-std::atomic<uint64_t> g_gamercard_request{0};
-std::atomic<bool> g_signin_request{false};
-
-// Titles' text entry (XamShowKeyboardUI) waiting for the on-screen keyboard.
-std::mutex g_title_keyboard_mutex;
-std::deque<KeyboardRequest> g_title_keyboards;
-
-rex::ui::ImGuiDrawer* g_drawer = nullptr;
-GuideDialog* g_dialog = nullptr;
-
-// Config::leaderboard_block, for the game's threads (set once, at Install), and
-// when the player was last told a score wasn't posted (steady-clock seconds).
-std::function<std::string()> g_leaderboard_block;
-std::atomic<int64_t> g_leaderboard_told{INT64_MIN};
-// Config::build, set once at Install.
-std::string g_build;
-constexpr int64_t kLeaderboardTellEvery = 30;
-
-}  // namespace
 
 std::mutex g_credits_mutex;
 
@@ -65,92 +27,54 @@ std::vector<Credit>& AppCredits() {
   return credits;
 }
 
-GuideDialog::GuideDialog(rex::ReXApp* app, rex::ui::ImGuiDrawer* drawer, Config config)
-    : rex::ui::ImGuiDialog(drawer),
-      app_(app),
+GuideDialog::GuideDialog(GuideHost& host, Config config)
+    : host_(host),
       config_(std::move(config)),
-      textures_(config_.immediate_drawer) {
-  // REXGLUE_GUIDE_DATA lets a second copy on the same PC use another account.
-  if (const char* dir = std::getenv("REXGLUE_GUIDE_DATA"); dir && *dir) config_.data_dir = dir;
-  if (config_.data_dir.empty()) config_.data_dir = rex::filesystem::GetExecutableFolder() / "guide";
+      textures_(config_.create_texture, config_.destroy_texture) {
   if (config_.title_name.empty()) config_.title_name = "This Game";
   LoadPreferences();
   LayoutBlades();
-  backend_ = &BackendFor(0);
+  backend_ = &host_.Account(0);
   textures_.server_gamerpic = [this](int gamerpic) { return backend_->ServerGamerpic(gamerpic); };
-  if (app_) input_.SetUiThread(&app_->app_context());
-  rex::ui::RegisterBind("bind_guide", "F10", "Open the Guide", [this] { toggle_requested_ = true; });
 }
 
 GuideDialog::~GuideDialog() {
   FlushSettings(true);
   // No title waits on a keyboard that's gone.
   keyboard_.Cancel();
-  {
-    std::lock_guard lock(g_title_keyboard_mutex);
-    for (KeyboardRequest& r : g_title_keyboards) {
-      if (r.done) r.done(std::nullopt);
-    }
-    g_title_keyboards.clear();
+  std::lock_guard lock(title_keyboards_mutex_);
+  for (KeyboardRequest& r : title_keyboards_) {
+    if (r.done) r.done(std::nullopt);
   }
-  for (int user = 0; user < live::kMaxUsers; ++user) live::Attach(user, nullptr);
-  rex::ui::UnregisterBind("bind_guide");
-  if (achievement_listener_) {
-    if (auto* kernel = REX_KERNEL_STATE()) kernel->achievements().UnregisterCallback(achievement_listener_);
-  }
+  title_keyboards_.clear();
 }
 
-void GuideDialog::CaptureMouse() {
-  ImGui::SetNextWindowPos(ImVec2(0, 0));
-  ImGui::SetNextWindowSize(display_);
-  ImGui::SetNextWindowFocus();
-  ImGui::Begin("##rexglue_guide", nullptr,
-               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
-                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav);
-  ImGui::End();
+void GuideDialog::RequestKeyboard(KeyboardRequest request) {
+  std::lock_guard lock(title_keyboards_mutex_);
+  title_keyboards_.push_back(std::move(request));
 }
 
 void GuideDialog::PumpTitleKeyboards() {
   if (keyboard_.active() || external_keyboard_open_) return;
   KeyboardRequest next;
   {
-    std::lock_guard lock(g_title_keyboard_mutex);
-    if (g_title_keyboards.empty()) return;
-    next = std::move(g_title_keyboards.front());
-    g_title_keyboards.pop_front();
+    std::lock_guard lock(title_keyboards_mutex_);
+    if (title_keyboards_.empty()) return;
+    next = std::move(title_keyboards_.front());
+    title_keyboards_.pop_front();
   }
   keyboard_.Open(std::move(next));
 }
 
-void GuideDialog::OnDraw(ImGuiIO& io) {
-  // A host that compiles its own ImGui into the executable (reNut, for its
-  // overlay) runs the Guide's ImGui calls on that copy, whose current context
-  // is the host's, not this drawer's: drawing there broke the host's frames.
-  // Draw in the drawer's context, then hand the host's back.
-  struct ContextScope {
-    ImGuiContext* previous = ImGui::GetCurrentContext();
-    explicit ContextScope(ImGuiContext* ctx) { ImGui::SetCurrentContext(ctx); }
-    ~ContextScope() { ImGui::SetCurrentContext(previous); }
-  } context_scope(io.Ctx);
-
-  const float dt = std::min(io.DeltaTime, 0.1f);
+void GuideDialog::Frame(float dt, ImVec2 display, ImDrawList* dl) {
+  dt = std::min(dt, 0.1f);
+  frame_dt_ = dt;
   time_ += dt;
-  display_ = io.DisplaySize;
+  display_ = display;
+  mouse_ = host_.Mouse();
   SetScale(std::clamp(std::min(display_.y / 1080.0f, display_.x / 1920.0f), 0.5f, 4.0f));
-  bool signin_changed = false;
-  for (int user = 0; user < live::kMaxUsers; ++user) {
-    Backend* b = backends_[user].get();
-    if (!b) continue;
-    b->Update(time_);
-    if (b->signed_in() != was_signed_in_[user]) {
-      was_signed_in_[user] = b->signed_in();
-      signin_changed = true;
-    }
-  }
-  live::Pump();
-  if (signin_changed) live::NotifySigninChanged();
+  host_.Update(time_);
   WatchAchievements();
-  ReportTitle();
   PumpExternalKeyboard();
   PumpPhotoPicks();
   PumpThemeImagePicks();
@@ -162,16 +86,16 @@ void GuideDialog::OnDraw(ImGuiIO& io) {
   ApplyShownTheme();
   FlushSettings();
 
-  NavInput in = input_.Poll(dt, keyboard_.active(), screen_ == Screen::kClosed ? -1 : controller_);
+  const bool toggle = host_.GuideKeyPressed();
+  const NavInput in = host_.Poll(dt, keyboard_.active(), screen_ == Screen::kClosed ? -1 : controller_);
   pad_ = in.pad_used;
   Startup();
 
   // The app's keyboard is up for the Guide: it has the screen and the input.
   if (external_keyboard_open_) {
-    toggle_requested_ = false;
     window_holds_input_ = false;
-    DrawServerWarning(ImGui::GetForegroundDrawList());
-    DrawToasts(ImGui::GetForegroundDrawList(), dt);
+    DrawServerWarning(dl);
+    DrawToasts(dl, dt);
     return;
   }
 
@@ -179,40 +103,32 @@ void GuideDialog::OnDraw(ImGuiIO& io) {
   // own text entry) or over the game (the title's).
   PumpTitleKeyboards();
   if (keyboard_.active()) {
-    toggle_requested_ = false;
     window_holds_input_ = false;
-    CaptureMouse();
-    // Typing on the physical keyboard: the drawer only turns the window's text
-    // input on (SDL's, without which typed characters never arrive, while keys
-    // like Backspace do) for an ImGui text field, which this keyboard isn't. So
-    // tell ImGui one wants text this frame; it's off again once the keyboard
-    // closes.
-    ImGui::GetCurrentContext()->PlatformImeData.WantTextInput = true;
-    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    host_.HoldInput(display_, true);
     if (screen_ != Screen::kClosed) {
-      Draw(fg);
+      Draw(dl);
     } else {
       // Over the game: blurred and darkened behind it, as the Guide is.
-      blurred_ = DrawBlurredGame(fg, 1.0f);
-      fg->AddRectFilled(ImVec2(0, 0), display_, WithAlpha(color::kBackdrop, blurred_ ? 0.65f : 1.0f));
+      blurred_ = DrawBlurredGame(dl, 1.0f);
+      dl->AddRectFilled(ImVec2(0, 0), display_, WithAlpha(color::kBackdrop, blurred_ ? 0.65f : 1.0f));
     }
-    keyboard_.Update(in, display_, dt);
+    keyboard_.Update(in, host_.Keys(), display_, dt);
     // The theme's picture across its top, as on the open blade.
-    keyboard_.Draw(fg, textures_, display_, screen_ != Screen::kClosed,
-                   [this](ImDrawList* dl, ImVec2 p0, ImVec2 p1) { DrawThemeBackground(dl, p0, p1, 0.0f, 1.0f); });
+    keyboard_.Draw(dl, textures_, display_, screen_ != Screen::kClosed,
+                   [this](ImDrawList* list, ImVec2 p0, ImVec2 p1) { DrawThemeBackground(list, p0, p1, 0.0f, 1.0f); });
     if (!keyboard_.active()) drain_ = true;  // until the closing press is let go
-    DrawServerWarning(ImGui::GetForegroundDrawList());
-    DrawToasts(ImGui::GetForegroundDrawList(), dt);
+    DrawServerWarning(dl);
+    DrawToasts(dl, dt);
     textures_.EndFrame();
     return;
   }
 
-  if (toggle_requested_.exchange(false)) {
+  if (toggle) {
     // The keyboard's Guide key: player 1's.
     if (screen_ != Screen::kClosed && !closing_) Close();
     else if (screen_ == Screen::kClosed) OpenFor(0, -1);
   } else if (in.guide_from >= 0) {
-    const int player = PlayerFor(in.guide_from);
+    const int player = host_.PlayerOf(in.guide_from);
     if (player < 0) {
       // A controller that's no player: nothing to open.
     } else if (screen_ == Screen::kClosed) {
@@ -223,8 +139,8 @@ void GuideDialog::OnDraw(ImGuiIO& io) {
       OpenFor(player, in.guide_from);  // another player's Guide button: theirs now
     }
   }
-  if (const uint64_t xuid = g_gamercard_request.exchange(0)) ShowTitleGamercard(xuid);
-  if (g_signin_request.exchange(false)) ShowTitleSignIn();
+  if (const uint64_t xuid = gamercard_request_.exchange(0)) ShowTitleGamercard(xuid);
+  if (signin_request_.exchange(false)) ShowTitleSignIn();
 
   if (screen_ != Screen::kClosed) {
     open_t_ = closing_ ? std::max(0.0f, open_t_ - dt / 0.14f) : std::min(1.0f, open_t_ + dt / 0.18f);
@@ -232,23 +148,21 @@ void GuideDialog::OnDraw(ImGuiIO& io) {
       screen_ = Screen::kClosed;
       closing_ = false;
       drain_ = true;
-      if (std::exchange(title_ui_, false)) {
-        if (auto* kernel = REX_KERNEL_STATE()) kernel->BroadcastNotification(kNotifySystemUi, 0);
-      }
+      if (std::exchange(title_ui_, false)) host_.TellSystemUi(false);
     }
   }
   if (screen_ != Screen::kClosed) {
     window_holds_input_ = false;
-    CaptureMouse();
+    host_.HoldInput(display_, false);
     if (!closing_) HandleInput(in, dt);
-    Draw(ImGui::GetForegroundDrawList());
+    Draw(dl);
   } else {
-    if (drain_ && !in.pad_held && !ImGui::IsAnyMouseDown()) drain_ = false;
+    if (drain_ && !in.pad_held && !mouse_.any_down) drain_ = false;
     // Detached menus show over the game, under the toasts.
-    DrawMenuWindows(ImGui::GetForegroundDrawList(), drain_ ? NavInput{} : in, dt);
+    DrawMenuWindows(dl, drain_ ? NavInput{} : in, dt);
   }
-  DrawServerWarning(ImGui::GetForegroundDrawList());
-  DrawToasts(ImGui::GetForegroundDrawList(), dt);
+  DrawServerWarning(dl);
+  DrawToasts(dl, dt);
   textures_.EndFrame();
 }
 
@@ -257,10 +171,11 @@ void GuideDialog::Startup() {
   if (time_ < 1.0f || display_.x <= 0) return;
   if (config_.ready_for_sign_in && !config_.ready_for_sign_in()) return;
   started_ = true;
+  if (host_.SignsIn()) return;
   // Player 1, from any controller.
   user_ = 0;
   controller_ = -1;
-  backend_ = &BackendFor(0);
+  backend_ = &host_.Account(0);
   if (!backend_->remembered_gamertag().empty()) {
     backend_->SignInRemembered([this](const Result& r) {
       if (r.ok) SignedInToast();
@@ -271,29 +186,10 @@ void GuideDialog::Startup() {
   }
 }
 
-Backend& GuideDialog::BackendFor(int user) {
-  if (!backends_[user]) {
-    const std::filesystem::path dir =
-        user == 0 ? config_.data_dir : config_.data_dir / ("player" + std::to_string(user + 1));
-    const char* mock = std::getenv("REXLIVELESS_MOCK");
-    backends_[user] = mock && *mock == '1' ? CreateMockBackend(dir) : CreateServerBackend(dir);
-    backends_[user]->on_notification = [this](const Notification& n) { OnNotification(n); };
-    live::Attach(user, backends_[user].get());
-  }
-  return *backends_[user];
-}
-
-int GuideDialog::PlayerFor(int controller) const {
-  if (controller == kGuideFromSdl) return 0;
-  if (controller == kGuideFromKeyboard) return std::max(0, Input::KeyboardPlayer());
-  const int player = config_.player_for_controller ? config_.player_for_controller(controller) : controller;
-  return player >= 0 && player < live::kMaxUsers ? player : -1;
-}
-
 void GuideDialog::OpenFor(int user, int controller) {
   user_ = user;
   controller_ = controller;
-  backend_ = &BackendFor(user);
+  backend_ = &host_.Account(user);
   message_.reset();
   if (backend_->signed_in()) {
     OpenGuide();
@@ -407,80 +303,9 @@ void GuideDialog::SwitchBlade(int delta) {
   audio::Play(delta < 0 ? Sound::kPageLeft : Sound::kPageRight);
 }
 
-void ConfigureFonts(ImFontAtlas* atlas) {
-  ui::ConfigureFonts(atlas);
-}
-
 void AddCredit(std::string who, std::string what) {
   std::lock_guard lock(g_credits_mutex);
   AppCredits().push_back({std::move(who), std::move(what)});
-}
-
-void Install(rex::ReXApp* app, rex::ui::ImGuiDrawer* drawer, Config config) {
-  if (g_dialog || !drawer) return;
-  // The Guide answers every Live and network import itself. Keep the SDK's own
-  // web Live client (which starts lazily) from running alongside it; a no-op
-  // on SDKs without that setting.
-  rex::cvar::SetFlagByName("xlive_web_enabled", "false");
-  g_drawer = drawer;
-  g_leaderboard_block = config.leaderboard_block;
-  g_build = config.build;
-  g_dialog = new GuideDialog(app, drawer, std::move(config));
-  drawer->AddDialog(g_dialog);
-}
-
-void Shutdown() {
-  if (g_dialog) {
-    g_drawer->RemoveDialog(g_dialog);
-    delete g_dialog;
-    g_dialog = nullptr;
-  }
-  audio::Shutdown();
-}
-
-bool ShowTitleKeyboard(KeyboardRequest request) {
-  if (!g_dialog) return false;
-  std::lock_guard lock(g_title_keyboard_mutex);
-  g_title_keyboards.push_back(std::move(request));
-  return true;
-}
-
-bool IsOpen() {
-  return g_dialog && g_dialog->input_held();
-}
-
-bool SignedIn(int user) {
-  return live::Snapshot(user).signed_in;
-}
-
-void live::RequestGamercard(uint64_t xuid) {
-  g_gamercard_request = xuid;
-}
-
-void live::RequestSignIn() {
-  g_signin_request = true;
-}
-
-const std::string& live::Build() {
-  return g_build;
-}
-
-std::string live::LeaderboardBlockReason() {
-  return g_leaderboard_block ? g_leaderboard_block() : std::string();
-}
-
-std::string live::LeaderboardBlocked() {
-  std::string why = LeaderboardBlockReason();
-  if (why.empty()) return why;
-  const int64_t now =
-      std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  int64_t told = g_leaderboard_told.load();
-  if ((told == INT64_MIN || now - told >= kLeaderboardTellEvery) && g_leaderboard_told.compare_exchange_strong(told, now)) {
-    live::Post([why](Backend& b) {
-      if (b.on_notification) b.on_notification({.text = "Not posted to the leaderboard: " + why + "."});
-    });
-  }
-  return why;
 }
 
 }  // namespace rexglue_guide

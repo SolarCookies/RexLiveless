@@ -39,6 +39,10 @@ char16_t Upper(char16_t c) {
   }
 }
 
+bool Inside(const KeyInput& keys, ImVec2 min, ImVec2 max) {
+  return keys.mouse_valid && keys.mouse_pos.x >= min.x && keys.mouse_pos.y >= min.y && keys.mouse_pos.x < max.x && keys.mouse_pos.y < max.y;
+}
+
 // offsets[i] = byte offset of code unit i, plus one for the end.
 std::string ToUtf8(std::u16string_view s, std::vector<size_t>* offsets) {
   std::string out;
@@ -357,23 +361,49 @@ void Keyboard::Activate(const Target& target) {
 
 // ---------------------------------------------------------------- input --
 
-void Keyboard::Update(const NavInput& in, ImVec2 display, float dt) {
-  if (!active_) return;
-  ImGuiIO& io = ImGui::GetIO();
+KeyInput KeyInputFromImGui() {
   // Typed characters, as an ImGui text box asks for them: rexglue's SDL
   // windows only send them while ImGui wants text input (that SDK's
   // ImGuiDrawer turns SDL text input on from this), whatever mnk_mode is.
   ImGuiPlatformImeData& ime = ImGui::GetCurrentContext()->PlatformImeData;
   ime.WantTextInput = true;
   ime.ViewportId = ImGui::GetMainViewport()->ID;
+
+  ImGuiIO& io = ImGui::GetIO();
+  KeyInput keys;
+  for (int i = 0; i < io.InputQueueCharacters.Size; ++i) {
+    const ImWchar c = io.InputQueueCharacters[i];
+    if (c <= 0xFFFF) keys.typed.push_back(char16_t(c));
+  }
+  keys.backspace = ImGui::IsKeyPressed(ImGuiKey_Backspace, true);
+  keys.del = ImGui::IsKeyPressed(ImGuiKey_Delete, true);
+  keys.left = ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true);
+  keys.right = ImGui::IsKeyPressed(ImGuiKey_RightArrow, true);
+  keys.tab = ImGui::IsKeyPressed(ImGuiKey_Tab, false);
+  keys.caps_lock = ImGui::IsKeyPressed(ImGuiKey_CapsLock, false);
+  keys.enter = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+  keys.escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  keys.shift = io.KeyShift;
+  keys.mouse_valid = ImGui::IsMousePosValid();
+  keys.mouse_pos = io.MousePos;
+  keys.mouse_delta = io.MouseDelta;
+  keys.mouse_down = ImGui::IsMouseDown(0);
+  keys.mouse_clicked = ImGui::IsMouseClicked(0);
+  keys.mouse_released = ImGui::IsMouseReleased(0);
+  return keys;
+}
+
+void Keyboard::Update(const NavInput& in, const KeyInput& keys, ImVec2 display, float dt) {
+  if (!active_) return;
+  keys_ = keys;
   opened_for_ += dt;
   flash_time_ -= dt;
   style_ = in.pad_style;
   Layout(display);
   BuildTargets();
   PollPad(in, dt);
-  if (active_) PollKeys(io);
-  if (active_) PollPointer(io);
+  if (active_) PollKeys(keys);
+  if (active_) PollPointer(keys);
   if (active_ && cancel_clicked_) Finish(false);
   if (active_) BuildTargets();  // a page or caps change relabels the keys
 }
@@ -452,36 +482,34 @@ void Keyboard::PollPad(const NavInput& in, float dt) {
   if (pressed(SDL_GAMEPAD_BUTTON_EAST)) Finish(false);
 }
 
-void Keyboard::PollKeys(ImGuiIO& io) {
+void Keyboard::PollKeys(const KeyInput& keys) {
   if (opened_for_ < kOpenGrace) return;
   bool typed = false;
-  for (int i = 0; i < io.InputQueueCharacters.Size; ++i) {
-    const ImWchar c = io.InputQueueCharacters[i];
-    if (c < 0x20 || c == 0x7F || (c >= 0xD800 && c < 0xE000) || c > 0xFFFF) continue;
-    Insert(char16_t(c));
+  for (const char16_t c : keys.typed) {
+    if (c < 0x20 || c == 0x7F || (c >= 0xD800 && c < 0xE000)) continue;
+    Insert(c);
     typed = true;
   }
-  auto key = [](ImGuiKey k, bool repeat) { return ImGui::IsKeyPressed(k, repeat); };
-  if (key(ImGuiKey_Backspace, true)) Backspace(), typed = true;
-  if (key(ImGuiKey_Delete, true) && caret_ < text_.size()) text_.erase(caret_, 1), typed = true;
-  if (key(ImGuiKey_LeftArrow, true)) MoveCaret(-1), typed = true;
-  if (key(ImGuiKey_RightArrow, true)) MoveCaret(1), typed = true;
-  if (key(ImGuiKey_Tab, false)) page_ = Page((int(page_) + (io.KeyShift ? 2 : 1)) % 3), typed = true;
-  if (key(ImGuiKey_CapsLock, false) && CapsEnabled()) caps_ = !caps_, typed = true;
+  if (keys.backspace) Backspace(), typed = true;
+  if (keys.del && caret_ < text_.size()) text_.erase(caret_, 1), typed = true;
+  if (keys.left) MoveCaret(-1), typed = true;
+  if (keys.right) MoveCaret(1), typed = true;
+  if (keys.tab) page_ = Page((int(page_) + (keys.shift ? 2 : 1)) % 3), typed = true;
+  if (keys.caps_lock && CapsEnabled()) caps_ = !caps_, typed = true;
   if (typed) pad_device_ = false;
-  if (key(ImGuiKey_Enter, false) || key(ImGuiKey_KeypadEnter, false)) return Finish(true);
-  if (key(ImGuiKey_Escape, false)) Finish(false);
+  if (keys.enter) return Finish(true);
+  if (keys.escape) Finish(false);
 }
 
-void Keyboard::PollPointer(ImGuiIO& io) {
-  if (!ImGui::IsMousePosValid()) return;
-  const bool moved = std::fabs(io.MouseDelta.x) + std::fabs(io.MouseDelta.y) > 2.0f && opened_for_ > 0.3f;
-  const bool clicked = ImGui::IsMouseClicked(0);
+void Keyboard::PollPointer(const KeyInput& keys) {
+  if (!keys.mouse_valid) return;
+  const bool moved = std::fabs(keys.mouse_delta.x) + std::fabs(keys.mouse_delta.y) > 2.0f && opened_for_ > 0.3f;
+  const bool clicked = keys.mouse_clicked;
   if (moved || clicked) pad_device_ = false;
 
   int hovered = -1;
   for (size_t i = 0; i < targets_.size(); ++i) {
-    if (ImGui::IsMouseHoveringRect(targets_[i].min, targets_[i].max, false)) {
+    if (Inside(keys, targets_[i].min, targets_[i].max)) {
       hovered = int(i);
       break;
     }
@@ -491,15 +519,15 @@ void Keyboard::PollPointer(ImGuiIO& io) {
 
   if (clicked) {
     pressed_target_ = hovered;
-    cancel_clicked_ = ImGui::IsMouseHoveringRect(back_hit_.first, back_hit_.second, false);
+    cancel_clicked_ = Inside(keys, back_hit_.first, back_hit_.second);
     // A click in the field puts the caret at the nearest character.
     const ImVec2 field_min(origin_.x + (kFieldX + kFieldPad) * scale_, origin_.y + kFieldY * scale_);
     const ImVec2 field_max(origin_.x + (kFieldX + kFieldW) * scale_, origin_.y + (kFieldY + kFieldH) * scale_);
-    if (ImGui::IsMouseHoveringRect(ImVec2(field_min.x - kFieldPad * scale_, field_min.y), field_max, false)) {
+    if (Inside(keys, ImVec2(field_min.x - kFieldPad * scale_, field_min.y), field_max)) {
       std::vector<size_t> offsets;
       const std::string utf8 = ToUtf8(Shown(), &offsets);
       const float size = 32.0f * scale_;
-      const float x = io.MousePos.x - field_min.x + scroll_;
+      const float x = keys.mouse_pos.x - field_min.x + scroll_;
       size_t best = 0;
       float best_distance = FLT_MAX;
       for (size_t i = 0; i <= text_.size(); ++i) {
@@ -512,7 +540,7 @@ void Keyboard::PollPointer(ImGuiIO& io) {
       caret_ = best;
     }
   }
-  if (ImGui::IsMouseReleased(0)) {
+  if (keys.mouse_released) {
     if (pressed_target_ >= 0 && pressed_target_ == hovered) Activate(targets_[size_t(pressed_target_)]);
     pressed_target_ = -1;
   }
@@ -661,8 +689,7 @@ void Keyboard::Draw(ImDrawList* dl, Textures& textures, ImVec2 display, bool dim
   for (size_t i = 0; i < targets_.size(); ++i) {
     const Target& t = targets_[i];
     const bool is_focused = focused == &t;
-    const bool held =
-        int(i) == pressed_target_ && ImGui::IsMouseDown(0) && ImGui::IsMouseHoveringRect(t.min, t.max, false);
+    const bool held = int(i) == pressed_target_ && keys_.mouse_down && Inside(keys_, t.min, t.max);
     const bool pressed = held || (int(i) == flash_target_ && flash_time_ > 0.0f);
     const bool disabled = t.action == Action::kCaps && !CapsEnabled();
 
