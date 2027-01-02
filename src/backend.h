@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -90,6 +91,30 @@ struct Result {
   std::string note;  // succeeded, with something the player should know
 };
 using Callback = std::function<void(const Result&)>;
+
+// The server and the player's Discord account.
+struct DiscordState {
+  bool available = false;      // the server has Discord set up
+  std::optional<bool> linked;  // the signed-in account has a Discord account; unset while that isn't known
+  std::string privacy;         // the page that says what is kept
+};
+
+// What the player's browser is opened for (guide_discord_account.cpp).
+enum class DiscordPurpose { kLink, kSignIn, kReset };
+
+struct DiscordStart {
+  std::string flow;     // its id, for finishing it
+  std::string url;      // Discord's page to open in a browser here
+  std::string address;  // a short one that leads there, to type on another device; empty when a port was given
+  int seconds = 0;      // until it's too late to finish
+};
+
+struct DiscordAnswer {
+  bool ok = true;
+  std::string error;
+  bool goes_on = false;  // failed, but it may be tried again: a code mistyped, or not approved yet
+  std::string name;      // kLink: the Discord account's. kReset: the gamertag the password is for
+};
 
 struct AchievementRecord {
   uint32_t id = 0;
@@ -178,6 +203,16 @@ class Backend {
   virtual void SignOut() = 0;
   virtual void SetGamerpic(int gamerpic) = 0;
   virtual void SetMotto(const std::string& motto) = 0;
+
+  // Discord accounts. Empty until the server has answered (asking starts that), and from a server without them.
+  virtual DiscordState discord() = 0;
+  // `port`: the one the Guide listens on for the browser to bring the code, 0 when the player types it.
+  virtual void StartDiscord(DiscordPurpose purpose, uint16_t port, std::function<void(const Result&, DiscordStart)> done) = 0;
+  // With the code the browser was given. kSignIn: signed in, as after SignIn. kReset: says whose password it is, and
+  // ResetPassword goes on with the same flow and code, signing in with the new password.
+  virtual void FinishDiscord(DiscordPurpose purpose, const std::string& flow, const std::string& code, std::function<void(const DiscordAnswer&)> done) = 0;
+  virtual void ResetPassword(const std::string& flow, const std::string& code, const std::string& password, std::function<void(const DiscordAnswer&)> done) = 0;
+  virtual void UnlinkDiscord(Callback done) = 0;
 
   // Social
   virtual const std::vector<Friend>& friends() const = 0;

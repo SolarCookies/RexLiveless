@@ -73,8 +73,8 @@ endfunction()
 function(_rexglue_guide_attach_native target)
   set(dir ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
   set(sources
-    assets.cpp audio.cpp file_picker.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp pad_style.cpp photo.cpp theme_background.cpp themes.cpp ui.cpp
-    guide.cpp guide_account.cpp guide_discord.cpp guide_draw.cpp guide_draw_list.cpp guide_friends.cpp guide_game_gamerpics.cpp guide_games.cpp guide_glass.cpp guide_input.cpp guide_menu_rows.cpp guide_menus.cpp guide_messages.cpp guide_pages.cpp guide_popups.cpp guide_preferences.cpp guide_themes.cpp
+    assets.cpp audio.cpp discord_listener.cpp file_picker.cpp http.cpp image.cpp key_icons.cpp keyboard.cpp pad_style.cpp photo.cpp theme_background.cpp themes.cpp ui.cpp
+    guide.cpp guide_account.cpp guide_discord.cpp guide_discord_account.cpp guide_draw.cpp guide_draw_list.cpp guide_friends.cpp guide_game_gamerpics.cpp guide_games.cpp guide_glass.cpp guide_input.cpp guide_menu_rows.cpp guide_menus.cpp guide_messages.cpp guide_pages.cpp guide_popups.cpp guide_preferences.cpp guide_themes.cpp
     live_sessions.cpp live_stats.cpp mock_backend.cpp net.cpp server_backend.cpp sockets.cpp
     native_guide.cpp native_host.cpp native_live.cpp native_message.cpp native_net.cpp native_stats.cpp native_title.cpp
     ${_REXGLUE_GUIDE_CREDENTIALS_SOURCE} ${_REXGLUE_GUIDE_TLS_SOURCE})
@@ -106,6 +106,7 @@ function(rexglue_guide_attach target)
   set(sources
     ${dir}/src/assets.cpp
     ${dir}/src/audio.cpp
+    ${dir}/src/discord_listener.cpp
     ${dir}/src/enumerator.cpp
     ${dir}/src/file_picker.cpp
     ${dir}/src/guest.cpp
@@ -113,6 +114,7 @@ function(rexglue_guide_attach target)
     ${dir}/src/guide_account.cpp
     ${dir}/src/guide_config.cpp
     ${dir}/src/guide_discord.cpp
+    ${dir}/src/guide_discord_account.cpp
     ${dir}/src/guide_draw.cpp
     ${dir}/src/guide_draw_list.cpp
     ${dir}/src/guide_friends.cpp

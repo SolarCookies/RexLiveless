@@ -138,6 +138,36 @@ class MockBackend final : public Backend {
     Remember(me_);
   }
 
+  // No Discord behind it, so there's no page to open: an address is shown, and any code of the right length does.
+  DiscordState discord() override {
+    return {.available = true, .linked = signed_in_ ? std::optional(discord_linked_) : std::nullopt, .privacy = "https://rexliveless.xyz/discord/privacy"};
+  }
+  void StartDiscord(DiscordPurpose, uint16_t port, std::function<void(const Result&, DiscordStart)> done) override {
+    Later(0.5, [port, done] { done({}, {.flow = "mock", .address = port ? "" : "https://rexliveless.xyz/d/EXAMPL", .seconds = 600}); });
+  }
+  void FinishDiscord(DiscordPurpose purpose, const std::string&, const std::string& code, std::function<void(const DiscordAnswer&)> done) override {
+    Later(0.8, [this, purpose, code, done] {
+      if (code.size() < 8) return done({.ok = false, .error = "That code isn't right.", .goes_on = true});
+      if (purpose == DiscordPurpose::kReset) return done({.name = kDiscordGamertag});
+      if (purpose == DiscordPurpose::kSignIn) SignInWithDiscord();
+      else discord_linked_ = true;
+      done({.name = "pinata.fan"});
+    });
+  }
+  void ResetPassword(const std::string&, const std::string&, const std::string& password, std::function<void(const DiscordAnswer&)> done) override {
+    Later(0.8, [this, password, done] {
+      if (password.size() < 6) return done({.ok = false, .error = "Passwords need at least 6 characters.", .goes_on = true});
+      SignInWithDiscord();
+      done({});
+    });
+  }
+  void UnlinkDiscord(Callback done) override {
+    Later(0.5, [this, done] {
+      discord_linked_ = false;
+      done({});
+    });
+  }
+
   const std::vector<Friend>& friends() const override { return friends_; }
   const std::vector<FriendRequest>& friend_requests() const override { return requests_; }
 
@@ -272,6 +302,16 @@ class MockBackend final : public Backend {
   std::string unofficial_server() const override { return "mock server"; }
 
  private:
+  // The one account Discord is linked to here.
+  static constexpr const char* kDiscordGamertag = "DiscordPlayer";
+
+  void SignInWithDiscord() {
+    const Profile profile{kDiscordGamertag, 0x0009000000000100, 2, 1250, ""};
+    discord_linked_ = true;
+    Remember(profile);
+    FinishSignIn(profile);
+  }
+
   struct Pending {
     double at;
     std::function<void()> run;
@@ -354,6 +394,7 @@ class MockBackend final : public Backend {
   Profile remembered_;
   Profile me_;
   bool signed_in_ = false;
+  bool discord_linked_ = false;
   std::vector<Friend> friends_;
   std::vector<FriendRequest> requests_;
   std::vector<Notification> notifications_;

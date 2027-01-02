@@ -70,6 +70,10 @@ void GuideDialog::GamercardRows(std::vector<Row>& rows, Page& page) {
   if (mine) {
     rows.push_back({.label = "Change Gamerpic", .activate = [this] { Push({PageKind::kChangeGamerpic, "Change Gamerpic"}); }});
     rows.push_back({.label = "Edit Motto", .activate = [this] { EditMotto(); }});
+    if (const DiscordState discord = backend_->discord(); discord.available && discord.linked) {
+      if (*discord.linked) rows.push_back({.label = "Unlink Discord", .activate = [this] { UnlinkDiscord(); }});
+      else rows.push_back({.label = "Link Discord", .glyph = Glyph::kChat, .activate = [this] { LinkDiscord(); }});
+    }
   } else if (!FindFriend(page.arg)) {
     // Someone the title showed (XShowGamerCardUI) who isn't a friend.
     rows.push_back({.label = "Send Friend Request", .activate = [this, gt = page.arg] {

@@ -77,6 +77,7 @@ void GuideDialog::Frame(float dt, ImVec2 display, ImDrawList* dl) {
   WatchAchievements();
   PumpExternalKeyboard();
   PumpPhotoPicks();
+  PumpDiscord();
   PumpThemeImagePicks();
   FollowSelectedTheme();
   PumpMenus();

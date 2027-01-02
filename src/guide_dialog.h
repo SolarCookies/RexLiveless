@@ -159,6 +159,22 @@ class GuideDialog final {
   std::string DiscordInvite() const;
   // Asks first, then opens the invite.
   void JoinDiscord(const std::string& invite);
+  // In the player's browser; false when there is none to open it.
+  bool OpenUrl(const std::string& url) const;
+
+  // guide_discord_account.cpp -------------------------------------------------
+  void LinkDiscord();
+  void UnlinkDiscord();
+  struct DiscordFlow;
+  void StartDiscord(DiscordPurpose purpose);
+  void StartDiscord(DiscordPurpose purpose, bool listen);
+  // The box that is up while the player is in their browser.
+  void WaitForDiscord(const std::shared_ptr<DiscordFlow>& flow);
+  void TypeDiscordCode(const std::shared_ptr<DiscordFlow>& flow);
+  // A browser that has come back with the code.
+  void PumpDiscord();
+  void FinishDiscord(const std::shared_ptr<DiscordFlow>& flow, const std::string& code);
+  void AskNewPassword(const std::shared_ptr<DiscordFlow>& flow, const std::string& code, const std::string& gamertag);
 
   // guide_account.cpp ---------------------------------------------------------
   void SignInHomeRows(std::vector<Row>& rows, Page& page);
@@ -471,6 +487,7 @@ class GuideDialog final {
 
   std::string pending_gamertag_;
   std::string pending_password_;
+  std::weak_ptr<DiscordFlow> discord_waiting_;  // held by the box that waits for it
 
   // The Guide is up for the title (a gamer card it asked for): XN_SYS_UI was
   // sent, and its end goes when the Guide closes.

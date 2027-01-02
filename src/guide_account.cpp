@@ -19,6 +19,8 @@ using assets::Sound;
 
 namespace {
 
+constexpr const char* kPlayOffline = "Play Offline";
+
 // Photos picked in the system file dialog, prepared on the dialog's thread and
 // uploaded from the Guide's.
 struct PhotoPick {
@@ -39,8 +41,7 @@ void OnPhotoChosen(std::optional<std::filesystem::path> file, std::string error)
 
 }  // namespace
 
-void GuideDialog::SignInHomeRows(std::vector<Row>& rows, Page&) {
-  const bool in = backend_->signed_in();
+void GuideDialog::SignInHomeRows(std::vector<Row>& rows, Page& page) {
   const std::string remembered = backend_->remembered_gamertag();
   if (!remembered.empty()) {
     rows.push_back({.label = remembered, .sub = "Sign in", .gamerpic = backend_->remembered_gamerpic(), .activate = [this] {
@@ -50,12 +51,21 @@ void GuideDialog::SignInHomeRows(std::vector<Row>& rows, Page&) {
   }
   rows.push_back({.label = "Create New Profile", .glyph = Glyph::kAddPerson, .activate = [this] { StartCreate(); }});
   rows.push_back({.label = "Sign In With Existing Profile", .glyph = Glyph::kPeople, .activate = [this] { StartSignIn(); }});
-  rows.push_back({.label = "Play Offline", .activate = [this] { Close(); }});
+  if (backend_->discord().available) {
+    // The server may say so with the screen already up: Play Offline stays selected if it was.
+    const size_t place = rows.size();
+    if (page.selected == int(place) && place < list_.rows.size() && list_.rows[place].label == kPlayOffline) page.selected += 2;
+    rows.push_back({.label = "Sign In With Discord", .glyph = Glyph::kChat, .activate = [this] { StartDiscord(DiscordPurpose::kSignIn); }});
+    rows.push_back({.label = "Forgot Password", .activate = [this] { StartDiscord(DiscordPurpose::kReset); }});
+  }
+  rows.push_back({.label = kPlayOffline, .activate = [this] { Close(); }});
 }
 
 void GuideDialog::StartCreate() {
   AskGamertag("Create Profile", [this](std::string gamertag) {
-    OpenKeyboard({"Choose a Password", "At least 6 characters. You'll use it to sign in on other PCs.", "", true, 64,
+    // Nothing else can bring a forgotten password back.
+    const char* description = backend_->discord().available ? "At least 6 characters. If you forget it, only a linked Discord account can reset it." : "At least 6 characters. You'll use it to sign in on other PCs.";
+    OpenKeyboard({"Choose a Password", description, "", true, 64,
                     [this, gamertag](std::optional<std::string> password) {
                       if (!password) return;
                       if (password->size() < 6) {

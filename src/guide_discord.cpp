@@ -31,10 +31,14 @@ void GuideDialog::JoinDiscord(const std::string& invite) {
                {"Open", "Cancel"}, 0, [this, invite](int button) {
                  if (button != 0) return;
                  const std::string url = "https://discord.gg/" + invite;
-                 if (config_.open_url ? config_.open_url(url) : SDL_OpenURL(url.c_str())) return;
+                 if (OpenUrl(url)) return;
                  // No browser here, as on a console: the address to type elsewhere.
                  ShowMessage({"Join Discord", "It couldn't be opened here. On a phone or a PC, go to:\ndiscord.gg/" + invite, {"OK"}});
                }});
+}
+
+bool GuideDialog::OpenUrl(const std::string& url) const {
+  return config_.open_url ? config_.open_url(url) : SDL_OpenURL(url.c_str());
 }
 
 }  // namespace rexglue_guide

@@ -17,6 +17,7 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -39,6 +40,7 @@ constexpr int kSyncFailuresBeforeLost = 3;
 // Override with REXLIVELESS_SERVER=http(s)://host:port.
 constexpr const char* kDefaultServer = "https://rexliveless.xyz";
 constexpr const char* kDefaultHost = "rexliveless.xyz";
+constexpr const char* kBadAnswer = "The RexLiveless server sent a bad answer.";
 
 uint64_t ParseXuid(const json& j) {
   if (!j.is_string()) return 0;
@@ -73,6 +75,19 @@ std::string ErrorOf(const http::Response& r) {
   } catch (...) {
   }
   return "The RexLiveless server had a problem (" + std::to_string(r.status) + ").";
+}
+
+const char* PurposeName(DiscordPurpose purpose) {
+  switch (purpose) {
+    case DiscordPurpose::kLink: return "link";
+    case DiscordPurpose::kSignIn: return "sign_in";
+    default: return "reset";
+  }
+}
+
+// The server ends a flow with any error but 400.
+DiscordAnswer DiscordError(const http::Response& r) {
+  return {.ok = false, .error = ErrorOf(r), .goes_on = r.status == 400};
 }
 
 NotificationKind KindOf(const std::string& kind) {
@@ -116,6 +131,8 @@ class ServerBackend final : public Backend {
     if (!gamerpics_listed_) ListGamerpics();
     if (!themes_listed_) ListThemes();
     if (!titles_listed_) ListTitles();
+    // Before the sign-in screen shows; signed in, only the profile page asks.
+    if (!signed_in_ && discord_ask_at_ == 0.0) AskDiscord();
     if (signed_in_ && !sync_in_flight_ && now - last_sync_ >= kSyncInterval) Sync();
   }
 
@@ -182,6 +199,60 @@ class ServerBackend final : public Backend {
   void SetMotto(const std::string& motto) override {
     me_.motto = motto;
     Post("POST", "/api/profile", {{"motto", motto}}, nullptr);
+  }
+
+  DiscordState discord() override {
+    const bool other_account = discord_asked_as_ != token_;
+    if (!discord_in_flight_ && (now_ >= discord_ask_at_ || other_account)) AskDiscord();
+    DiscordState state = discord_;
+    if (other_account || !signed_in_) state.linked.reset();
+    return state;
+  }
+
+  void StartDiscord(DiscordPurpose purpose, uint16_t port, std::function<void(const Result&, DiscordStart)> done) override {
+    json body = {{"purpose", PurposeName(purpose)}};
+    if (port) body["port"] = port;
+    Post("POST", "/api/discord/start", body, [done](const http::Response& r) {
+      if (r.status != 200) return done({false, ErrorOf(r)}, {});
+      DiscordStart start;
+      try {
+        const json j = json::parse(r.body);
+        start = {j.at("flow").get<std::string>(), j.at("url").get<std::string>(), j.value("address", ""), j.at("seconds").get<int>()};
+      } catch (...) {
+        return done({false, kBadAnswer}, {});
+      }
+      done({}, std::move(start));
+    });
+  }
+
+  void FinishDiscord(DiscordPurpose purpose, const std::string& flow, const std::string& code, std::function<void(const DiscordAnswer&)> done) override {
+    Post("POST", "/api/discord/finish", {{"flow", flow}, {"code", code}}, [this, purpose, done](const http::Response& r) {
+      if (r.status != 200) return done(DiscordError(r));
+      if (purpose == DiscordPurpose::kSignIn) return FinishLogin(r, [done](const Result& result) { done({result.ok, result.error}); });
+      DiscordAnswer answer;
+      try {
+        answer.name = json::parse(r.body).at(purpose == DiscordPurpose::kLink ? "name" : "gamertag").get<std::string>();
+      } catch (...) {
+        return done({false, kBadAnswer});
+      }
+      if (purpose == DiscordPurpose::kLink) discord_.linked = true;
+      done(answer);
+    });
+  }
+
+  void ResetPassword(const std::string& flow, const std::string& code, const std::string& password, std::function<void(const DiscordAnswer&)> done) override {
+    Post("POST", "/api/discord/finish", {{"flow", flow}, {"code", code}, {"password", password}}, [this, done](const http::Response& r) {
+      if (r.status != 200) return done(DiscordError(r));
+      FinishLogin(r, [done](const Result& result) { done({result.ok, result.error}); });
+    });
+  }
+
+  void UnlinkDiscord(Callback done) override {
+    Post("DELETE", "/api/discord", json::object(), [this, done](const http::Response& r) {
+      if (r.status != 200) return done({false, ErrorOf(r)});
+      discord_.linked = false;
+      done({});
+    });
   }
 
   const std::vector<Friend>& friends() const override { return friends_; }
@@ -705,7 +776,7 @@ class ServerBackend final : public Backend {
       token_ = j.at("token").get<std::string>();
       me_ = ParseProfile(j.at("profile"));
     } catch (...) {
-      return done({false, "The RexLiveless server sent a bad answer."});
+      return done({false, kBadAnswer});
     }
     remembered_ = me_;
     KeepToken();
@@ -820,6 +891,31 @@ class ServerBackend final : public Backend {
     ApplyGamerpicList(j);
     first_sync_ = false;
     PublishSnapshot();
+  }
+
+  // Whether the server has Discord, and whether this account is linked. A server from before Discord answers 404.
+  void AskDiscord() {
+    constexpr double kAskAgain = 60.0;  // it may have been linked on another device
+    constexpr double kAskOldServerAgain = 600.0;
+    constexpr double kRetry = 15.0;
+    discord_in_flight_ = true;
+    discord_ask_at_ = now_ + kRetry;
+    worker_.Post(endpoint_, "GET", "/api/discord", "", token_, [this, asked_as = token_](const http::Response& r) {
+      discord_in_flight_ = false;
+      if (std::exchange(discord_asked_as_, asked_as) != asked_as) discord_.linked.reset();
+      if (r.status != 200) {
+        if (r.status == 404) discord_ = {};
+        discord_ask_at_ = now_ + (r.status == 404 ? kAskOldServerAgain : kRetry);
+        return;
+      }
+      discord_ask_at_ = now_ + kAskAgain;
+      try {
+        const json j = json::parse(r.body);
+        discord_ = {j.at("available").get<bool>(), j.at("linked").get<int64_t>() != 0, server_url_ + "/discord/privacy"};
+      } catch (...) {
+        discord_ = {};
+      }
+    });
   }
 
   void ListThemes() {
@@ -1166,6 +1262,10 @@ class ServerBackend final : public Backend {
   bool themes_listed_ = false;
   bool themes_in_flight_ = false;
   int theme_quota_ = 0;
+  DiscordState discord_;
+  std::string discord_asked_as_;  // the token it was asked with
+  bool discord_in_flight_ = false;
+  double discord_ask_at_ = 0.0;
   bool is_admin_ = false;
   std::map<std::string, std::string> achievement_icons_;  // "<title>_<id>_<version>" -> file
   std::set<std::string> achievement_icons_requested_;
