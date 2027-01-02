@@ -18,6 +18,7 @@ using assets::Sound;
 void GuideDialog::ShowMessage(Prompt box) {
   box.selected = 0;
   message_ = std::move(box);
+  audio::Play(Sound::kMessage);
 }
 
 void GuideDialog::DrawMessage(ImDrawList* dl) {

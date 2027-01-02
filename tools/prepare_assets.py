@@ -2,8 +2,8 @@
 
 Gamerpics: each <n>.jpeg (or .jpg / .png) in the gamerpic sources dir becomes
 assets/gamerpics/<n>.png, cropped square and made 256 px. Fonts are copied with
-their license. Icons (assets/icons/*_n.png) and sounds (assets/sounds/, see
-the README) are used as they are. Everything in assets/ is compiled into the
+their license. Icons (assets/icons/*_n.png) are used as they are, and
+prepare_sounds.py makes the sounds. Everything in assets/ is compiled into the
 binary.
 
 usage: python -I prepare_assets.py <gamerpic sources dir> <Selawik release dir> <Selawik LICENSE.txt>

@@ -7,16 +7,19 @@
 #include <cmath>
 #include <utility>
 
+#include "audio.h"
 #include "ui.h"
 
 namespace rexglue_guide {
 
 using namespace ui;
+using assets::Sound;
 
 void MessageDialog::Open(MessageRequest request) {
   request_ = std::move(request);
   selected_ = 0;
   buttons_.clear();
+  audio::Play(Sound::kMessage);
 }
 
 void MessageDialog::Cancel() {
@@ -34,18 +37,23 @@ void MessageDialog::Finish(int pressed) {
   }
 }
 
+void MessageDialog::Choose(int pressed) {
+  audio::Play(pressed >= 0 ? Sound::kSelect : Sound::kBack);
+  Finish(pressed);
+}
+
 void MessageDialog::Update(const MessageInput& in) {
   if (!request_) {
     return;
   }
   const int count = static_cast<int>(request_->buttons.size());
   if (in.back) {
-    Finish(-1);
+    Choose(-1);
     return;
   }
   if (count == 0) {
     if (in.accept) {
-      Finish(-1);
+      Choose(-1);
     }
     return;
   }
@@ -55,20 +63,23 @@ void MessageDialog::Update(const MessageInput& in) {
   if (in.down) {
     selected_ = (selected_ + 1) % count;
   }
+  if (in.up || in.down) {
+    audio::Play(Sound::kMove);
+  }
   if (in.mouse_valid) {
     for (size_t i = 0; i < buttons_.size(); ++i) {
       const auto& [b0, b1] = buttons_[i];
       if (in.mouse_pos.x >= b0.x && in.mouse_pos.x < b1.x && in.mouse_pos.y >= b0.y && in.mouse_pos.y < b1.y) {
         selected_ = static_cast<int>(i);
         if (in.mouse_clicked) {
-          Finish(selected_);
+          Choose(selected_);
           return;
         }
       }
     }
   }
   if (in.accept) {
-    Finish(selected_);
+    Choose(selected_);
   }
 }
 

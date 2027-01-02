@@ -40,6 +40,8 @@ class MessageDialog {
 
  private:
   void Finish(int pressed);
+  // The player's answer: Finish, with its sound.
+  void Choose(int pressed);
 
   std::optional<MessageRequest> request_;
   int selected_ = 0;

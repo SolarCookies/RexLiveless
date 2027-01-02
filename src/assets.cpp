@@ -96,9 +96,9 @@ constexpr uint8_t kGamerpic8[] = {
 #include "gamerpics/8.png.inc"
 };
 
-// Sounds are optional: assets/sounds/<name>.wav (48 kHz 16-bit stereo) is
-// compiled in when it's there. None ship with the Guide; a missing one plays
-// nothing.
+// Remade by hand for the Guide; tools/prepare_sounds.py converts them. Each is
+// optional: assets/sounds/<name>.wav (48 kHz 16-bit stereo) is compiled in when
+// it's there, and a missing one plays nothing.
 #if __has_include("sounds/page_left.wav.inc")
 constexpr uint8_t kSoundPageLeft[] = {
 #include "sounds/page_left.wav.inc"
@@ -133,6 +133,13 @@ constexpr uint8_t kSoundNotify[] = {
 };
 #else
 constexpr std::span<const uint8_t> kSoundNotify;
+#endif
+#if __has_include("sounds/message.wav.inc")
+constexpr uint8_t kSoundMessage[] = {
+#include "sounds/message.wav.inc"
+};
+#else
+constexpr std::span<const uint8_t> kSoundMessage;
 #endif
 #if __has_include("sounds/move.wav.inc")
 constexpr uint8_t kSoundMove[] = {
@@ -181,8 +188,7 @@ constexpr std::span<const uint8_t> kGamerpics[] = {
 static_assert(std::size(kGamerpics) == kGamerpicCount);
 
 constexpr std::span<const uint8_t> kSounds[] = {
-    kSoundPageLeft, kSoundPageRight, kSoundSelect, kSoundOpen,
-    kSoundNotify,   kSoundMove,      kSoundBack,   kSoundClose,
+    kSoundPageLeft, kSoundPageRight, kSoundSelect, kSoundOpen, kSoundNotify, kSoundMessage, kSoundMove, kSoundBack, kSoundClose,
 };
 static_assert(std::size(kSounds) == size_t(Sound::kCount));
 

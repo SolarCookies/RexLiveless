@@ -32,7 +32,7 @@ enum class Icon {
   kCount,
 };
 
-enum class Sound { kPageLeft, kPageRight, kSelect, kOpen, kNotify, kMove, kBack, kClose, kCount };
+enum class Sound { kPageLeft, kPageRight, kSelect, kOpen, kNotify, kMessage, kMove, kBack, kClose, kCount };
 
 enum class Font { kRegular, kSemibold, kLight, kCount };
 
@@ -40,7 +40,7 @@ constexpr int kGamerpicCount = 9;
 
 std::span<const uint8_t> IconPng(Icon icon);
 std::span<const uint8_t> GamerpicPng(int index);
-// Empty for a sound that wasn't built in (assets/sounds/ has none of its own).
+// Empty for a sound that wasn't built in (assets/sounds/ doesn't have it).
 std::span<const uint8_t> SoundWav(Sound sound);
 std::span<const uint8_t> FontTtf(Font font);
 
