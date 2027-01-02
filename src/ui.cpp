@@ -270,6 +270,21 @@ void DrawGlyph(ImDrawList* dl, Glyph glyph, ImVec2 c, float s, ImU32 col) {
                       3, col, 0, t * 1.4f);
       break;
     }
+    case Glyph::kChat: {
+      // A speech bubble, its tail at the lower left, with three dots in it.
+      const ImVec2 a(c.x - s * 0.4f, c.y - s * 0.34f), b(c.x + s * 0.4f, c.y + s * 0.2f);
+      const float r = s * 0.1f;
+      dl->PathArcToFast(ImVec2(a.x + r, a.y + r), r, 6, 9);
+      dl->PathArcToFast(ImVec2(b.x - r, a.y + r), r, 9, 12);
+      dl->PathArcToFast(ImVec2(b.x - r, b.y - r), r, 0, 3);
+      dl->PathLineTo(ImVec2(c.x, b.y));
+      dl->PathLineTo(ImVec2(c.x - s * 0.2f, b.y + s * 0.18f));
+      dl->PathLineTo(ImVec2(c.x - s * 0.2f, b.y));
+      dl->PathArcToFast(ImVec2(a.x + r, b.y - r), r, 3, 6);
+      dl->PathStroke(col, ImDrawFlags_Closed, t);
+      for (float dx : {-0.18f, 0.0f, 0.18f}) dl->AddCircleFilled(ImVec2(c.x + dx * s, (a.y + b.y) * 0.5f), s * 0.05f, col);
+      break;
+    }
   }
 }
 

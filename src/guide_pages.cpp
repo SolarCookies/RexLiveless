@@ -107,6 +107,10 @@ void GuideDialog::HomeRows(std::vector<Row>& rows, Page&) {
                     .avatars = {backend_->me().gamerpic},
                     .activate = [this] { Push({PageKind::kGamercard, "Profile", backend_->me().gamertag}); }});
   }
+  // The game's community, which needs no account to join.
+  if (const std::string invite = DiscordInvite(); !invite.empty()) {
+    rows.push_back({.label = "Join Discord", .glyph = Glyph::kChat, .activate = [this, invite] { JoinDiscord(invite); }});
+  }
 }
 
 void GuideDialog::SocialRows(std::vector<Row>& rows, Page&) {

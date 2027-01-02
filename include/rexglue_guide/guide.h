@@ -82,6 +82,14 @@ struct Config {
   // Optional: this build's name (e.g. its version), sent with leaderboard
   // scores and replays so the server can refuse ones from old builds.
   std::string build;
+  // Optional: the game's own Discord server, as its invite's code ("abc123" of
+  // https://discord.gg/abc123), for Join Discord on the Guide's home page. One
+  // an admin set on the RexLiveless server for the title goes before it. With
+  // neither, there's no Join Discord.
+  std::string discord_invite;
+  // Optional: opens a web address the player chose to open; false when it
+  // can't. Unset: the system's browser (SDL_OpenURL).
+  std::function<bool(const std::string& url)> open_url;
 };
 
 // Adds a line to Settings > Credits. Call before or after Install; credits show

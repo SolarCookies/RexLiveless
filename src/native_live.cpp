@@ -352,6 +352,7 @@ void StartLive(LiveOptions options) {
   Config config = live::GuideConfig();
   config.title_name = state.options.title_name;
   config.data_dir = state.options.data_dir;
+  config.discord_invite = state.options.discord_invite;
   guide::Start(std::move(config), *state.backend);
 
   if (!server) {

@@ -911,6 +911,7 @@ class ServerBackend final : public Backend {
     }
     info.achievements_total = t.value("achievements_total", 0u);
     info.gamerscore_total = t.value("gamerscore_total", 0u);
+    info.discord_invite = t.value("discord_invite", "");
     return info;
   }
 

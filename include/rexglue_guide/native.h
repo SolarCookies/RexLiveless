@@ -89,6 +89,9 @@ struct Host {
   // console's). Called from Frame, once no other keyboard or message box is up: it waits for the player and calls `done`
   // before it returns. Unset: the Guide's keyboard.
   std::function<void(const TextInput& request, TextInputDone done)> show_keyboard;
+  // Opens a web address the player chose to open, false when it can't (the Guide shows them the address then). Unset: the
+  // system's browser (SDL_OpenURL).
+  std::function<bool(const std::string& url)> open_url;
   // The Guide's own sounds (key presses, open and close) through SDL audio. Off for an app that runs silent.
   bool sounds = true;
   // The app's log, for what RexLiveless reports (level 0 info, 1 warning, 2 error). Called from any thread. Unset:
@@ -141,6 +144,9 @@ struct LiveOptions {
   uint32_t title_id = 0;           // the title being played, as the server keys it
   std::string title_name;          // its name, the player's presence while they play (UTF-8)
   std::string build;               // the program's build name, sent with leaderboard scores (a server may refuse older builds)
+  // The game's own Discord server, as its invite's code ("abc123" of https://discord.gg/abc123), for Join Discord on the
+  // Guide's home page. One an admin set on the server for the title goes before it; with neither there is no Join Discord.
+  std::string discord_invite;
   // Called from Frame once the player accepted a game invite. The native host asks about each invite the server holds
   // for the player with the Guide's "Game Invite" message (Join Game or Decline); Join Game keeps the invited session as
   // the accepted invite, then this is called, and the title reads it with sessions::GetAcceptedInvite, as a console's

@@ -153,6 +153,13 @@ class GuideDialog final {
   void LoadPreferences();
   void SavePreferences();
 
+  // guide_discord.cpp ---------------------------------------------------------
+  // The invite code of the game's own Discord server: the one an admin set on
+  // the server, else the app's. Empty when it has none.
+  std::string DiscordInvite() const;
+  // Asks first, then opens the invite.
+  void JoinDiscord(const std::string& invite);
+
   // guide_account.cpp ---------------------------------------------------------
   void SignInHomeRows(std::vector<Row>& rows, Page& page);
   void StartCreate();

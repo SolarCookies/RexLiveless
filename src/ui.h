@@ -80,7 +80,7 @@ void Shadow(ImDrawList* dl, ImVec2 min, ImVec2 max, float rounding, float spread
 // A coloured face button glyph (A/B/X/Y).
 void FaceButton(ImDrawList* dl, ImVec2 center, float radius, char letter);
 // Bell, person, trophy and the like, drawn as shapes so they need no assets.
-enum class Glyph { kBell, kPeople, kTrophy, kCrate, kInvite, kAddPerson, kInfo, kCheck };
+enum class Glyph { kBell, kPeople, kTrophy, kCrate, kInvite, kAddPerson, kInfo, kCheck, kChat };
 void DrawGlyph(ImDrawList* dl, Glyph glyph, ImVec2 center, float size, ImU32 col);
 void Spinner(ImDrawList* dl, ImVec2 center, float radius, float time, ImU32 col);
 class Textures;

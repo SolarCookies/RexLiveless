@@ -295,6 +295,7 @@ Config GuideConfig() {
   config.create_texture = host.create_texture;
   config.destroy_texture = host.destroy_texture;
   config.show_keyboard = host.show_keyboard;
+  config.open_url = host.open_url;
   return config;
 }
 

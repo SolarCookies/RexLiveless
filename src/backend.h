@@ -109,6 +109,7 @@ struct TitleInfo {
   std::vector<uint32_t> hidden_boards;     // ones an admin took off the list
   uint32_t achievements_total = 0;
   uint32_t gamerscore_total = 0;
+  std::string discord_invite;  // the invite code of its own Discord server; empty: none
 };
 
 // One game on a player's profile, with what they have of it.
