@@ -9,6 +9,7 @@
 
 #include "assets.h"
 #include "backend.h"
+#include "device_name.h"
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -164,6 +165,22 @@ class MockBackend final : public Backend {
   void UnlinkDiscord(Callback done) override {
     Later(0.5, [this, done] {
       discord_linked_ = false;
+      done({});
+    });
+  }
+
+  void Devices(std::function<void(const Result&, std::vector<SignedInDevice>)> done) override {
+    Later(0.5, [this, done] { done({}, devices_); });
+  }
+  void EndDevice(int64_t id, Callback done) override {
+    Later(0.5, [this, id, done] {
+      std::erase_if(devices_, [id](const SignedInDevice& d) { return d.id == id; });
+      done({});
+    });
+  }
+  void EndOtherDevices(Callback done) override {
+    Later(0.5, [this, done] {
+      std::erase_if(devices_, [](const SignedInDevice& d) { return !d.current; });
       done({});
     });
   }
@@ -340,6 +357,11 @@ class MockBackend final : public Backend {
         {{"Hudsonhorstachio", 0x0009000000000004, 7, 66310, ""}, false, "", "", now - 9 * 86400},
     };
     requests_ = {{{"Fizzlybear", 0x0009000000000005, 2, 5150, ""}, now - 1800}};
+    devices_ = {
+        {1, DeviceName(), ThisPlatform(), now - 40 * 86400, now, true},
+        {2, "Steam Deck", "linux", now - 12 * 86400, now - 3000, false},
+        {3, "", "", now - 200 * 86400, now - 70 * 86400, false},
+    };
     notifications_.clear();
     messages_ = {
         {2, "PinataPal", 1, false, "Come see my new Bunnycombs!", now - 600, true},
@@ -399,6 +421,7 @@ class MockBackend final : public Backend {
   std::vector<FriendRequest> requests_;
   std::vector<Notification> notifications_;
   std::vector<Message> messages_;
+  std::vector<SignedInDevice> devices_;
   std::vector<ServerTheme> themes_;
   uint64_t next_message_ = 100;
   std::vector<Pending> pending_;

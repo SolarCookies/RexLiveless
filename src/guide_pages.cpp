@@ -43,6 +43,7 @@ std::vector<Row> GuideDialog::BuildRows(Page& page) {
     case PageKind::kSystem: SystemRows(rows, page); break;
     case PageKind::kCredits: CreditsRows(rows, page); break;
     case PageKind::kAccount: AccountRows(rows, page); break;
+    case PageKind::kDevices: DevicesRows(rows, page); break;
     case PageKind::kSignInHome: SignInHomeRows(rows, page); break;
     case PageKind::kThemeDesigner: ThemeDesignerRows(rows, page); break;
     case PageKind::kColorEditor: ColorEditorRows(rows, page); break;
@@ -197,6 +198,10 @@ void GuideDialog::CreditsRows(std::vector<Row>& rows, Page&) {
 
 void GuideDialog::AccountRows(std::vector<Row>& rows, Page&) {
   rows.push_back({.label = "Sign Out", .icon = textures_.Icon(assets::Icon::kTurnOff), .activate = [this] { ConfirmSignOut(); }});
+  // Last, as it comes in once the server has answered, and not at all from an older one.
+  if (const size_t count = Devices().value.size()) {
+    rows.push_back({.label = "Signed In Devices", .detail = std::to_string(count), .icon = textures_.Icon(assets::Icon::kSystem), .activate = [this] { Push({PageKind::kDevices, "Signed In Devices"}); }});
+  }
 }
 
 }  // namespace rexglue_guide

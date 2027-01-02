@@ -38,6 +38,7 @@ enum class PageKind {
   kPreferences,
   kSystem,
   kAccount,
+  kDevices,
   kCredits,
   kThemes,
   kMessages,

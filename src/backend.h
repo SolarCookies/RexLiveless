@@ -99,6 +99,16 @@ struct DiscordState {
   std::string privacy;         // the page that says what is kept
 };
 
+// Somewhere the account is signed in.
+struct SignedInDevice {
+  int64_t id = 0;
+  std::string name;      // empty for one signed in before devices had names
+  std::string platform;  // as in Profile::platforms; may be empty
+  int64_t created = 0;   // unix seconds: signed in
+  int64_t last_used = 0;  // to the hour
+  bool current = false;  // this one
+};
+
 // What the player's browser is opened for (guide_discord_account.cpp).
 enum class DiscordPurpose { kLink, kSignIn, kReset };
 
@@ -213,6 +223,11 @@ class Backend {
   virtual void FinishDiscord(DiscordPurpose purpose, const std::string& flow, const std::string& code, std::function<void(const DiscordAnswer&)> done) = 0;
   virtual void ResetPassword(const std::string& flow, const std::string& code, const std::string& password, std::function<void(const DiscordAnswer&)> done) = 0;
   virtual void UnlinkDiscord(Callback done) = 0;
+
+  // Where the account is signed in, the last used first. An older server has no such list, and answers with an error.
+  virtual void Devices(std::function<void(const Result&, std::vector<SignedInDevice>)> done) = 0;
+  virtual void EndDevice(int64_t id, Callback done) = 0;
+  virtual void EndOtherDevices(Callback done) = 0;
 
   // Social
   virtual const std::vector<Friend>& friends() const = 0;

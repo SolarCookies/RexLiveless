@@ -24,6 +24,7 @@
 #include "assets.h"
 #include "backend.h"
 #include "credentials.h"
+#include "device_name.h"
 #include "http.h"
 #include "live_sessions.h"
 #include "log.h"
@@ -75,6 +76,11 @@ std::string ErrorOf(const http::Response& r) {
   } catch (...) {
   }
   return "The RexLiveless server had a problem (" + std::to_string(r.status) + ").";
+}
+
+// Said at every sign in, for the player's list of devices.
+json ThisDevice() {
+  return {{"name", DeviceName()}, {"platform", ThisPlatform()}};
 }
 
 const char* PurposeName(DiscordPurpose purpose) {
@@ -143,12 +149,12 @@ class ServerBackend final : public Backend {
 
   void CreateAccount(const std::string& gamertag, const std::string& password, int gamerpic,
                      Callback done) override {
-    Post("POST", "/api/account/create", {{"gamertag", gamertag}, {"password", password}, {"gamerpic", gamerpic}},
+    Post("POST", "/api/account/create", {{"gamertag", gamertag}, {"password", password}, {"gamerpic", gamerpic}, {"device", ThisDevice()}},
          [this, done](const http::Response& r) { FinishLogin(r, done); });
   }
 
   void SignIn(const std::string& gamertag, const std::string& password, Callback done) override {
-    Post("POST", "/api/account/login", {{"gamertag", gamertag}, {"password", password}},
+    Post("POST", "/api/account/login", {{"gamertag", gamertag}, {"password", password}, {"device", ThisDevice()}},
          [this, done](const http::Response& r) { FinishLogin(r, done); });
   }
 
@@ -226,7 +232,7 @@ class ServerBackend final : public Backend {
   }
 
   void FinishDiscord(DiscordPurpose purpose, const std::string& flow, const std::string& code, std::function<void(const DiscordAnswer&)> done) override {
-    Post("POST", "/api/discord/finish", {{"flow", flow}, {"code", code}}, [this, purpose, done](const http::Response& r) {
+    Post("POST", "/api/discord/finish", {{"flow", flow}, {"code", code}, {"device", ThisDevice()}}, [this, purpose, done](const http::Response& r) {
       if (r.status != 200) return done(DiscordError(r));
       if (purpose == DiscordPurpose::kSignIn) return FinishLogin(r, [done](const Result& result) { done({result.ok, result.error}); });
       DiscordAnswer answer;
@@ -241,7 +247,7 @@ class ServerBackend final : public Backend {
   }
 
   void ResetPassword(const std::string& flow, const std::string& code, const std::string& password, std::function<void(const DiscordAnswer&)> done) override {
-    Post("POST", "/api/discord/finish", {{"flow", flow}, {"code", code}, {"password", password}}, [this, done](const http::Response& r) {
+    Post("POST", "/api/discord/finish", {{"flow", flow}, {"code", code}, {"password", password}, {"device", ThisDevice()}}, [this, done](const http::Response& r) {
       if (r.status != 200) return done(DiscordError(r));
       FinishLogin(r, [done](const Result& result) { done({result.ok, result.error}); });
     });
@@ -253,6 +259,29 @@ class ServerBackend final : public Backend {
       discord_.linked = false;
       done({});
     });
+  }
+
+  void Devices(std::function<void(const Result&, std::vector<SignedInDevice>)> done) override {
+    worker_.Post(endpoint_, "GET", "/api/account/devices", "", token_, [done](const http::Response& r) {
+      if (r.status != 200) return done({false, ErrorOf(r)}, {});
+      std::vector<SignedInDevice> devices;
+      try {
+        for (const json& d : json::parse(r.body).at("devices")) {
+          devices.push_back({d.at("id").get<int64_t>(), d.value("name", ""), d.value("platform", ""), d.value("created", int64_t(0)), d.value("last_used", int64_t(0)), d.value("current", false)});
+        }
+      } catch (...) {
+        return done({false, kBadAnswer}, {});
+      }
+      done({}, std::move(devices));
+    });
+  }
+
+  void EndDevice(int64_t id, Callback done) override {
+    worker_.Post(endpoint_, "DELETE", "/api/account/devices/" + std::to_string(id), "", token_, [done](const http::Response& r) { done(r.status == 200 ? Result{} : Result{false, ErrorOf(r)}); });
+  }
+
+  void EndOtherDevices(Callback done) override {
+    worker_.Post(endpoint_, "DELETE", "/api/account/devices?keep=current", "", token_, [done](const http::Response& r) { done(r.status == 200 ? Result{} : Result{false, ErrorOf(r)}); });
   }
 
   const std::vector<Friend>& friends() const override { return friends_; }
