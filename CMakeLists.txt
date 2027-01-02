@@ -44,11 +44,20 @@ else()
   set(_REXGLUE_GUIDE_TLS_SOURCE http_tls_curl.cpp)
 endif()
 
+# Where sign ins are kept, per system (src/credentials.h).
+if(WIN32)
+  set(_REXGLUE_GUIDE_CREDENTIALS_SOURCE credentials_windows.cpp)
+elseif(ANDROID OR NINTENDO_SWITCH)
+  set(_REXGLUE_GUIDE_CREDENTIALS_SOURCE credentials_none.cpp)
+else()
+  set(_REXGLUE_GUIDE_CREDENTIALS_SOURCE credentials_posix.cpp)
+endif()
+
 # What the sources need of the system, whichever way they are attached.
 function(_rexglue_guide_link_system target dir)
   if(WIN32)
-    # The photo picker's Open dialog (src/file_picker.cpp).
-    target_link_libraries(${target} PRIVATE comdlg32 ole32)
+    # The photo picker's Open dialog (src/file_picker.cpp), and the Credential Manager (src/credentials_windows.cpp).
+    target_link_libraries(${target} PRIVATE comdlg32 ole32 advapi32)
   elseif(APPLE)
     set_source_files_properties(${dir}/src/http_tls_apple.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(${target} PRIVATE "-framework Foundation")
@@ -68,7 +77,7 @@ function(_rexglue_guide_attach_native target)
     guide.cpp guide_account.cpp guide_discord.cpp guide_draw.cpp guide_draw_list.cpp guide_friends.cpp guide_game_gamerpics.cpp guide_games.cpp guide_glass.cpp guide_input.cpp guide_menu_rows.cpp guide_menus.cpp guide_messages.cpp guide_pages.cpp guide_popups.cpp guide_preferences.cpp guide_themes.cpp
     live_sessions.cpp live_stats.cpp mock_backend.cpp net.cpp server_backend.cpp sockets.cpp
     native_guide.cpp native_host.cpp native_live.cpp native_message.cpp native_net.cpp native_stats.cpp native_title.cpp
-    ${_REXGLUE_GUIDE_TLS_SOURCE})
+    ${_REXGLUE_GUIDE_CREDENTIALS_SOURCE} ${_REXGLUE_GUIDE_TLS_SOURCE})
   list(TRANSFORM sources PREPEND ${dir}/src/)
   target_sources(${target} PRIVATE ${sources})
   _rexglue_guide_embed_assets(${target} ${dir})
@@ -119,6 +128,7 @@ function(rexglue_guide_attach target)
     ${dir}/src/guide_preferences.cpp
     ${dir}/src/guide_rexglue.cpp
     ${dir}/src/guide_themes.cpp
+    ${dir}/src/${_REXGLUE_GUIDE_CREDENTIALS_SOURCE}
     ${dir}/src/http.cpp
     ${dir}/src/${_REXGLUE_GUIDE_TLS_SOURCE}
     ${dir}/src/image.cpp

@@ -1,6 +1,7 @@
 // Backend that talks to a RexLiveless server (U:\NewReTip\Server).
 //
-// The account token is remembered in <data dir>/account.json. While signed in,
+// The account is remembered in <data dir>/account.json and its token where the
+// system keeps such things (credentials.h). While signed in,
 // /api/sync runs every few seconds: it is the presence heartbeat and returns
 // friends, friend requests and notifications. If the server can't be reached
 // the remembered profile still signs in, offline, and keeps retrying.
@@ -13,6 +14,7 @@
 #include <ctime>
 #include <fstream>
 #include <map>
+#include <random>
 #include <set>
 #include <stdexcept>
 
@@ -20,6 +22,7 @@
 
 #include "assets.h"
 #include "backend.h"
+#include "credentials.h"
 #include "http.h"
 #include "live_sessions.h"
 #include "log.h"
@@ -705,7 +708,7 @@ class ServerBackend final : public Backend {
       return done({false, "The RexLiveless server sent a bad answer."});
     }
     remembered_ = me_;
-    SaveAccount();
+    KeepToken();
     signed_in_ = true;
     first_sync_ = true;
     reported_.clear();
@@ -989,8 +992,11 @@ class ServerBackend final : public Backend {
     }
     try {
       const json j = json::parse(file);
+      credential_ = j.value("credential", "");
       // A token only means something to the server that issued it.
-      if (j.value("server", "") == server_url_) token_ = j.value("token", "");
+      if (j.value("server", "") == server_url_) {
+        token_ = credential_.empty() ? j.value("token", "") : credentials::Load(credential_);
+      }
       remembered_.gamertag = j.value("gamertag", "");
       remembered_.xuid = ParseXuid(j.value("xuid", json()));
       remembered_.gamerpic = j.value("gamerpic", 0);
@@ -998,6 +1004,9 @@ class ServerBackend final : public Backend {
       RG_WARN("RexLiveless: {} is not valid JSON", account_path_.string());
       return;
     }
+    file.close();  // Windows replaces no open file
+    // From before the system kept it, or from a time it couldn't.
+    if (!token_.empty() && credential_.empty()) KeepToken();
     RG_INFO("RexLiveless: saved account {} at {} ({})", remembered_.gamertag, account_path_.string(),
             token_.empty() ? "signed out" : "signed in");
   }
@@ -1005,18 +1014,19 @@ class ServerBackend final : public Backend {
   // Written whole to account.json.tmp, then moved over account.json, so a
   // failed or cut-short write never leaves half a file. A failure is logged:
   // without the file the player has to sign in again next time.
-  void SaveAccount() {
+  bool SaveAccount() {
     std::error_code ec;
     std::filesystem::create_directories(account_path_.parent_path(), ec);
     if (ec) {
       RG_WARN("RexLiveless: can't create {} to save the account: {}", account_path_.parent_path().string(),
               ec.message());
-      return;
+      return false;
     }
     char xuid[17];
     std::snprintf(xuid, sizeof(xuid), "%016llX", static_cast<unsigned long long>(remembered_.xuid));
     const json j = {{"server", server_url_},
-                    {"token", token_},
+                    {"token", credential_.empty() ? token_ : ""},
+                    {"credential", token_.empty() ? "" : credential_},
                     {"gamertag", remembered_.gamertag},
                     {"xuid", xuid},
                     {"gamerpic", remembered_.gamerpic}};
@@ -1026,27 +1036,60 @@ class ServerBackend final : public Backend {
       std::ofstream file(temp, std::ios::trunc);
       if (!file) {
         RG_WARN("RexLiveless: can't write {}: {}", temp.string(), std::strerror(errno));
-        return;
+        return false;
       }
+      // The player's alone before a token may go in (Windows keeps its own rules).
+      std::filesystem::permissions(temp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ec);
       file << j.dump(2);
       file.close();
       if (!file) {
         RG_WARN("RexLiveless: couldn't finish writing {}", temp.string());
         std::filesystem::remove(temp, ec);
-        return;
+        return false;
       }
     }
     std::filesystem::rename(temp, account_path_, ec);
     if (ec) {
       RG_WARN("RexLiveless: can't save the account to {}: {}", account_path_.string(), ec.message());
       std::filesystem::remove(temp, ec);
-      return;
+      return false;
     }
     RG_INFO("RexLiveless: saved the account to {}", account_path_.string());
+    return true;
+  }
+
+  // The token just received, or found in account.json, goes to the system
+  // (credentials.h) under a new random name, which account.json keeps instead.
+  // Where the system can't keep it, it stays in account.json. The name is new
+  // each time so that two copies of a game never replace each other's.
+  void KeepToken() {
+    const std::string replaced = credential_;
+    credential_ = NewCredentialName();
+    if (!credentials::Save(credential_, remembered_.gamertag, token_) || credentials::Load(credential_) != token_) {
+      credentials::Erase(credential_);
+      credential_.clear();
+      RG_INFO("RexLiveless: this system keeps no sign-ins, so it stays in {}", account_path_.string());
+    }
+    if (SaveAccount()) {
+      if (!replaced.empty()) credentials::Erase(replaced);
+    } else if (!credential_.empty()) {
+      // Nothing would know its name after a restart.
+      credentials::Erase(credential_);
+      credential_.clear();
+    }
+  }
+
+  static std::string NewCredentialName() {
+    std::random_device random;
+    char name[33];
+    for (int i = 0; i < 4; ++i) std::snprintf(name + i * 8, 9, "%08X", random());
+    return name;
   }
 
   void ForgetToken() {
     token_.clear();
+    if (!credential_.empty()) credentials::Erase(credential_);
+    credential_.clear();
     SaveAccount();
   }
 
@@ -1099,6 +1142,7 @@ class ServerBackend final : public Backend {
   http::Worker images_;  // game gamerpics from the archive's CDN, apart from the server's requests
 
   std::string token_;
+  std::string credential_;  // the name the system keeps token_ under (credentials.h); empty: account.json has it
   Profile remembered_;
   Profile me_;
   bool signed_in_ = false;
